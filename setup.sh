@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 LOGIN="" LAUNCH=1
 while (( $# )); do
   case "$1" in
-    --login) LOGIN="${2:-}"; shift ;;
+    --login) LOGIN="${2:-}"; [[ -n "$LOGIN" ]] || { print -u2 "setup.sh: --login takes yes or no"; exit 2; }; shift ;;
     --no-launch) LAUNCH=0 ;;
     --app-dir) export STUDY_TIMER_APP_DIR="${2:?}"; shift ;;
     --app-name) export STUDY_TIMER_APP_NAME="${2:?}"; shift ;;
@@ -63,7 +63,7 @@ APP=$(./build.sh --print-app) || fail "couldn't read the build settings"
 EXE="$APP/Contents/MacOS/StudyTimer"
 ours() {   # PIDs of StudyTimer processes running from this exact app (other copies are never touched)
   local want p c; want=$(realpath "$EXE" 2>/dev/null) || return 0
-  for p in $(pgrep -x StudyTimer); do c=$(ps -o comm= -p $p 2>/dev/null); [[ -n "$c" && "$(realpath "$c" 2>/dev/null)" == "$want" ]] && print $p; done
+  for p in $(pgrep -U "$UID" -x StudyTimer); do c=$(ps -o comm= -p $p 2>/dev/null); [[ -n "$c" && "$(realpath "$c" 2>/dev/null)" == "$want" ]] && print $p; done
 }
 was_running=0; pids=($(ours))
 if (( ${#pids} )); then
@@ -74,8 +74,11 @@ if (( ${#pids} )); then
   [[ -z "$(ours)" ]] || fail "Study Timer didn't quit within 5 seconds. Quit it from its menu bar flame, then run ./setup.sh again."
 fi
 
-# 5. Build and install.
-./build.sh || fail "the build failed (see the messages above)"
+# 5. Build and install. If the build fails, the copy that was running is reopened (a failed compile leaves it as it was).
+if ! ./build.sh; then
+  (( was_running )) && [[ -x "$EXE" ]] && open "$APP"
+  fail "the build failed (see the messages above)"
+fi
 
 # 6. Open at Login: only when asked (a rerun with no flag leaves it as it is).
 login_status() { "$EXE" --login status 2>/dev/null | sed 's/^open_at_login: //'; }
