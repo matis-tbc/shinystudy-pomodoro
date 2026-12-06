@@ -14,7 +14,7 @@ This repo is a small macOS app: an always-on-top Pomodoro widget with shiny Poke
    - **"needs approval" for Open at Login:** System Settings > General > Login Items just opened; they switch Study Timer on there.
 4. Confirm it works: `"$(./build.sh --print-app)/Contents/MacOS/StudyTimer" --config` prints the app path, log path and login state, and `pgrep -x StudyTimer` shows it running. Then ask them to look:
    - the widget at the bottom right of the screen
-   - a flame with a countdown in the menu bar
+   - a flame with a countdown in the menu bar, and under it a tips bubble the first time (Show Tips in the menu brings it back)
    - how to use it: drag the dots at the widget's top left to move it, and its bottom-right corner to resize it; the menu bar flame has the rest (sets, size, session length, Calm Scenery)
 5. Do not use `sudo`, and do not install Homebrew, Xcode, Swift or anything else. The Command Line Tools are the only requirement.
 
@@ -30,7 +30,7 @@ This repo is a small macOS app: an always-on-top Pomodoro widget with shiny Poke
 - **Size:** menu bar > Size (Mini 60%, Small 80%, Medium, Large) or drag the widget's corner. Mini is the default on a laptop screen, Medium with a monitor; each setup keeps its own size.
 - **Change the focus length:** the widget's minus and plus buttons (15 to 120 min). The new-install default is `focusMin` in the state defaults in `timer.js`.
 - **Their own sets, or Pokemon with their own art:** put them in `custom.js` (example in the README). It is never committed, so `git pull` stays clean.
-- **Where the study log goes:** `STUDY_TIMER_LOG_DIR=...` (a full path) in `local.conf`, then rerun setup. Avoid Documents, Desktop and iCloud folders: macOS asks for permission there, again after every rebuild. If writing ever fails, the menu says so.
+- **Where the study log goes:** `STUDY_TIMER_LOG_DIR=...` (a full path) in `local.conf`, then rerun setup. Avoid Documents, Desktop and iCloud folders: macOS asks for permission there, again after every rebuild. If writing ever fails, the menu says so and the lines are kept until it works again.
 
 ## Rebuild and test fast
 

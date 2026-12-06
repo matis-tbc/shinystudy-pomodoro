@@ -27,15 +27,15 @@ The script checks macOS and the Command Line Tools, downloads any missing sprite
 
 ## Using it
 
-- **Widget:** bottom right at first. Drag the dots at its top left to move it. Resize it from the menu bar (Size: Mini, Small, Medium, Large) or by dragging its bottom-right corner (60 to 140%). It starts at Mini on a laptop screen and at Medium with a monitor, remembers a size for each, and switches when you plug a monitor in or out. Below 80% (Mini) it hides the label and the focus-length row (Session Length in the menu bar sets them). It comes back where you left it, and if that display is gone, at the bottom right. The x only hides it; quit from the menu bar.
-- **Menu bar:** a flame and the countdown (a moon on breaks, a pause icon when paused). The menu has today's total, pause/resume, skip, keep going on a break, Pokemon sets, Size, Session Length, Calm Scenery, show/hide, Open at Login, Open Study Log and Quit.
+- **Widget:** bottom right at first. Drag the dots at its top left to move it. Resize it from the menu bar (Size: Mini, Small, Medium, Large) or by dragging its bottom-right corner (60 to 140%). It starts at Mini on a laptop screen and at Medium with a monitor, remembers a size for each, and switches when you plug a monitor in or out. Below 80% (Mini) it hides the label and the focus-length row (Session Length in the menu bar sets them). It comes back where you left it (at the bottom right if that display is gone) and always stays wholly on screen. The x only hides it; quit from the menu bar.
+- **Menu bar:** a flame and the countdown (a moon on breaks, a pause icon when paused). The first time it opens, a bubble under the flame shows the basics (Show Tips in the menu brings it back). The menu has today's total, pause/resume, skip, keep going on a break, Pokemon sets, Size, Session Length, Calm Scenery, show/hide, Open at Login, Show Tips, Open Study Log and Quit.
 - **Rotation:** a focus session has five equal slices: a fire type to start (Magmortar 30% of the time), three from the fun mix, then a finale (a Mega or a Gigantamax form). Breaks bring a sleepy one (Rampardos 30%).
 - **Sets** (menu bar > Pokemon):
   - **Weekly Mix** (the default) brings a new cast every Monday and cycles through everyone over a few weeks; **Shuffle This Week** rerolls it.
   - **Everyone**, **Classic** (the original 22) and **New Arrivals** are fixed sets.
 - **Scenery:** break skies follow the time of day (morning, day, evening, night) and the season (snow, petals, fireflies, leaves). Focus stays calm on purpose. **Calm Scenery** in the menu, or macOS Reduce Motion, turns the extras off.
 - **Time tracking:** counts real focused time (focus plus "keep going" overtime) per study day, 4am to 4am. Click today's total for the last 7 days. Gaps over 5 minutes (the Mac slept) are not counted, and a session that ended while the Mac slept or the app was closed starts over instead of counting as done.
-- **Study log:** one JSON line per stretch of focus (pieces of at most 15 minutes) in `~/Library/Application Support/StudyTimer/study-log.jsonl`. Menu bar > Open Study Log shows it. If it can't be written, the menu says so.
+- **Study log:** one JSON line per stretch of focus (pieces of at most 15 minutes) in `~/Library/Application Support/StudyTimer/study-log.jsonl`. Menu bar > Open Study Log shows it. If it can't be written, the menu says so, and the lines wait in `~/Library/Application Support/StudyTimer` until they can go in.
 
 ## Customize
 
