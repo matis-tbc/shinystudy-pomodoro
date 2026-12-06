@@ -18,8 +18,9 @@ if [[ -f local.conf ]]; then   # KEY=VALUE lines; spaces around either side, quo
     [[ -z "$line" || "$line" == \#* ]] && continue
     if [[ "$line" != *=* ]]; then echo "build.sh: local.conf: ignoring a line without '=': $line" >&2; continue; fi
     k="${line%%=*}"; v="${line#*=}"
-    k="${k%%[[:space:]]#}"; v="${v%%[[:space:]]##\#*}"; v="${v##[[:space:]]#}"; v="${v%%[[:space:]]#}"
-    v="${v#[\"\']}"; v="${v%[\"\']}"
+    k="${k%%[[:space:]]#}"; v="${v##[[:space:]]#}"
+    if [[ "$v" == \"*\"* || "$v" == \'*\'* ]]; then q="${v[1]}"; v="${v[2,-1]}"; v="${v%%$q*}"   # quoted: what's inside, # included
+    else v="${v%%[[:space:]]##\#*}"; v="${v%%[[:space:]]#}"; fi
     case "$k" in
       STUDY_TIMER_APP_DIR|STUDY_TIMER_APP_NAME|STUDY_TIMER_BUNDLE_ID|STUDY_TIMER_LOG_DIR) conf[$k]="$v" ;;
       *) echo "build.sh: local.conf: unknown setting $k (ignored)" >&2 ;;
@@ -62,7 +63,8 @@ if [[ -f "$APP/Contents/Info.plist" ]]; then
 fi
 if [[ "${1:-}" == "--print-app" ]]; then print -r -- "$APP"; exit 0; fi   # setup.sh asks where the app goes
 mkdir -p "$APP/Contents/MacOS" "$RES"
-clang -fobjc-arc -O2 -mmacosx-version-min=13.0 -o "$APP/Contents/MacOS/StudyTimer" main.m \
+BIN="$APP/Contents/MacOS/StudyTimer"   # compiled next to the old one first: a failed compile leaves the app as it was
+clang -fobjc-arc -O2 -mmacosx-version-min=13.0 -o "$BIN.new" main.m \
   -framework Cocoa -framework WebKit -framework ServiceManagement
 cp index.html timer.js "$RES/"
 rm -f "$RES/custom.js"; [[ -f custom.js ]] && cp custom.js "$RES/"
@@ -93,5 +95,6 @@ plutil -replace CFBundleName -string "$APP_NAME" "$PLIST"
 plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$PLIST"
 plutil -replace StudyTimerLogDir -string "$LOG_DIR" "$PLIST"
 mv -f "$PLIST" "$APP/Contents/Info.plist"
+mv -f "$BIN.new" "$BIN"
 codesign --force -s - "$APP" >/dev/null 2>&1 || echo "build.sh: warning: ad-hoc codesign failed (the app still runs)" >&2
 echo "built: $APP"

@@ -74,7 +74,8 @@ if (( ${#pids} )); then
   [[ -z "$(ours)" ]] || fail "Study Timer didn't quit within 5 seconds. Quit it from its menu bar flame, then run ./setup.sh again."
 fi
 
-# 5. Build and install. If the build fails, the copy that was running is reopened (a failed compile leaves it as it was).
+# 5. Build and install. If the build fails, the copy that was running is reopened (build.sh compiles before it changes
+#    anything, so a failed compile leaves that copy as it was).
 if ! ./build.sh; then
   (( was_running )) && [[ -x "$EXE" ]] && open "$APP"
   fail "the build failed (see the messages above)"
