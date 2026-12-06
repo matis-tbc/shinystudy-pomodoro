@@ -2,6 +2,9 @@
 
 A tiny always-on-top Pomodoro widget for macOS (the app is called Study Timer), with a shiny Pokemon that changes as your session goes. Focus (15 to 120 min, 60 by default), then a 5 or 10 minute break, repeating. It shows on every desktop, even over full-screen apps, keeps a countdown in the menu bar, tracks your real focus time, and resizes.
 
+<p align="center"><img src="docs/demo.gif" width="320" alt="The widget counting down a focus session while its shiny Pokemon changes, then a break with a night scene"></p>
+<p align="center"><sub>A 25 minute focus at 20x speed: the Pokemon changes as the session goes, then the break.</sub></p>
+
 ## Quick start
 
 You need a Mac on macOS 13 or later and the Xcode Command Line Tools (`xcode-select --install`; git needs them too). Nothing else: no Xcode, Homebrew or Swift.
@@ -16,7 +19,7 @@ The widget appears at the bottom right, with a countdown in the menu bar, and a 
 
 With [Claude Code](https://claude.com/claude-code) you can skip the commands: run `claude` in the folder and say **"set up the study timer"**. It runs the setup, fixes anything missing and checks that the widget shows up. Later you can ask it to add a Pokemon, change the lengths or move the study log.
 
-> **About the sprites:** the Pokemon sprites come from [Pokemon Showdown](https://play.pokemonshowdown.com) and are for personal use. The setup script downloads them onto your own Mac; they are never stored in or shipped with this repo. Pokemon is (c) Nintendo, Game Freak and The Pokemon Company. This is an unofficial fan project, not affiliated with them.
+> **About the sprites:** the Pokemon sprites come from [Pokemon Showdown](https://play.pokemonshowdown.com) and are for personal use. The setup script downloads them onto your own Mac; they are not shipped with this repo (only the demo GIF above shows a few). Pokemon is (c) Nintendo, Game Freak and The Pokemon Company. This is an unofficial fan project, not affiliated with them.
 
 ## Setup options
 
