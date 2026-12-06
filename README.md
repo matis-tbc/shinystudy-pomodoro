@@ -4,19 +4,21 @@ A tiny always-on-top Pomodoro widget for macOS, with a shiny Pokemon that change
 
 ## Quick start
 
-You need a Mac on macOS 13 or later, the Xcode Command Line Tools (`xcode-select --install`; git needs them too) and [Claude Code](https://claude.com/claude-code).
+You need a Mac on macOS 13 or later and the Xcode Command Line Tools (`xcode-select --install`; git needs them too). Nothing else: no Xcode, Homebrew or Swift.
 
 ```sh
 git clone https://github.com/matis-tbc/study-timer.git
 cd study-timer
-claude
+./setup.sh
 ```
 
-Then tell Claude: **"set up the study timer"**. It runs the setup script, fixes anything missing, launches the app and checks that the widget shows up.
+The widget appears at the bottom right, with a countdown in the menu bar, and a tips bubble shows you the basics.
+
+With [Claude Code](https://claude.com/claude-code) you can skip the commands: run `claude` in the folder and say **"set up the study timer"**. It runs the setup, fixes anything missing and checks that the widget shows up. Later you can ask it to add a Pokemon, change the lengths or move the study log.
 
 > **About the sprites:** the Pokemon sprites come from [Pokemon Showdown](https://play.pokemonshowdown.com) and are for personal use. The setup script downloads them onto your own Mac; they are never stored in or shipped with this repo. Pokemon is (c) Nintendo, Game Freak and The Pokemon Company. This is an unofficial fan project, not affiliated with them.
 
-## Manual setup
+## Setup options
 
 ```sh
 ./setup.sh               # asks whether to open it at login
@@ -27,7 +29,7 @@ The script checks macOS and the Command Line Tools, downloads any missing sprite
 
 ## Using it
 
-- **Widget:** bottom right at first. Drag the dots at its top left to move it. Resize it from the menu bar (Size: Mini, Small, Medium, Large) or by dragging its bottom-right corner (60 to 140%). It starts at Mini on a laptop screen and at Medium with a monitor, remembers a size for each, and switches when you plug a monitor in or out. Below 80% (Mini) it hides the label and the focus-length row (Session Length in the menu bar sets them). It comes back where you left it (at the bottom right if that display is gone) and always stays wholly on screen. The x only hides it; quit from the menu bar.
+- **Widget:** bottom right at first. Drag the dots at its top left to move it. Resize it from the menu bar (Size: Mini, Small, Medium, Large) or by dragging its bottom-right corner (60 to 140%). It starts at Mini on a laptop screen and at Medium with a monitor, remembers a size for each, and switches when you plug a monitor in or out. Below 80% (Mini) it hides the label and the focus-length row (Session Length in the menu bar sets them). It comes back where you left it (at the bottom right if that display is gone), and it is pulled back fully on screen when it opens, changes size or a display changes. The x only hides it; quit from the menu bar.
 - **Menu bar:** a flame and the countdown (a moon on breaks, a pause icon when paused). The first time it opens, a bubble under the flame shows the basics (Show Tips in the menu brings it back). The menu has today's total, pause/resume, skip, keep going on a break, Pokemon sets, Size, Session Length, Calm Scenery, show/hide, Open at Login, Show Tips, Open Study Log and Quit.
 - **Rotation:** a focus session has five equal slices: a fire type to start (Magmortar 30% of the time), three from the fun mix, then a finale (a Mega or a Gigantamax form). Breaks bring a sleepy one (Rampardos 30%).
 - **Sets** (menu bar > Pokemon):
@@ -67,10 +69,14 @@ The script checks macOS and the Command Line Tools, downloads any missing sprite
   `STUDY_TIMER_TEST_CMDS` runs commands at those seconds:
   - controls: `play`, `skip`, `keep`, `newfocus`, `break`, `hist`, `done`, `flush`, `hide`, `show`, `quit`
   - choices: `set=NAME`, `shuffle`, `calm`, `scale=0.7`, `focus=45`, `breakmin=5`
-  - test only: `mon=NAME` (pin a Pokemon), `scene=morning|day|evening|night`, `season=winter|spring|summer|fall`, `reset` (fresh test state), `check`
+  - test only: `mon=NAME` (pin a Pokemon), `scene=morning|day|evening|night`, `season=winter|spring|summer|fall`, `reset` (fresh test state), `check`, `tips` and `closetips` (the tips bubble)
 
   The output prints `WINDOW_ID`, so `screencapture -l<WINDOW_ID> shot.png` captures only the widget.
 - **Self-test:** `STUDY_TIMER_SPEED=60 STUDY_TIMER_CHECK_EXIT=1 STUDY_TIMER_TEST_CMDS="1:reset,3:check,30:quit" "<app>/Contents/MacOS/StudyTimer"`. It checks sprites, names, sets, text contrast on every theme and sky, and labels that would get cut off. It prints `CHECK` lines and exits 0 only when nothing is wrong; a run that never finishes exits 1. Script errors print as `ERROR` lines.
+
+## Contributing
+
+Issues and pull requests are welcome. Before opening one, run the self-test above and make sure it prints `CHECK_DONE 0`, and keep the project buildable with only the Command Line Tools (no package managers, no Xcode project). Never commit sprites: `setup.sh` downloads them on each Mac.
 
 ## License
 
