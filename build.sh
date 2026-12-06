@@ -21,6 +21,7 @@ if [[ -f local.conf ]]; then   # KEY=VALUE lines; spaces around either side, quo
     k="${k%%[[:space:]]#}"; v="${v##[[:space:]]#}"
     if [[ "$v" == \"*\"* || "$v" == \'*\'* ]]; then q="${v[1]}"; v="${v[2,-1]}"; v="${v%%$q*}"   # quoted: what's inside, # included
     else v="${v%%[[:space:]]##\#*}"; v="${v%%[[:space:]]#}"; fi
+    if [[ "$v" == [\"\']* || "$v" == *[\"\'] ]]; then echo "build.sh: local.conf: unmatched quote in $k" >&2; exit 1; fi
     case "$k" in
       STUDY_TIMER_APP_DIR|STUDY_TIMER_APP_NAME|STUDY_TIMER_BUNDLE_ID|STUDY_TIMER_LOG_DIR) conf[$k]="$v" ;;
       *) echo "build.sh: local.conf: unknown setting $k (ignored)" >&2 ;;
@@ -64,6 +65,7 @@ fi
 if [[ "${1:-}" == "--print-app" ]]; then print -r -- "$APP"; exit 0; fi   # setup.sh asks where the app goes
 mkdir -p "$APP/Contents/MacOS" "$RES"
 BIN="$APP/Contents/MacOS/StudyTimer"   # compiled next to the old one first: a failed compile leaves the app as it was
+trap 'rm -f "$BIN.new"' EXIT
 clang -fobjc-arc -O2 -mmacosx-version-min=13.0 -o "$BIN.new" main.m \
   -framework Cocoa -framework WebKit -framework ServiceManagement
 cp index.html timer.js "$RES/"
