@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  /* registered so the card's colors morph smoothly from one Pokemon to the next */
+  @property --bg1 { syntax: "<color>"; inherits: true; initial-value: #d2508f; }
+  @property --bg2 { syntax: "<color>"; inherits: true; initial-value: #4a1450; }
+  @property --sw1 { syntax: "<color>"; inherits: true; initial-value: rgba(150,70,255,.65); }
+  @property --sw2 { syntax: "<color>"; inherits: true; initial-value: rgba(255,150,225,.5); }
+  :root { transition: --bg1 2.5s ease, --bg2 2.5s ease, --sw1 2.5s ease, --sw2 2.5s ease;
+    --s0: #232a45; --s1: #3e3a5c; --s2: #6e4c68; --s3: #e08a76; --s4: #f2b48c; --h0: #5a4560; --h1: #3a2f45; --h2: #26203a;
+    --sun: #ff6b5a; --cloud: #f6c3b5; --bp: 0;
+ --accent: #ff6fcf; --accent2: #ffd6f2; --bg1: #d2508f; --bg2: #4a1450; --sw1: rgba(150,70,255,.65); --sw2: rgba(255,150,225,.5); --ink: #2a0628; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; background: transparent; overflow: hidden;
+    font-family: -apple-system, "SF Pro Rounded", "Helvetica Neue", sans-serif; user-select: none; -webkit-user-select: none; cursor: default; }
+  .card { position: absolute; inset: 5px; border-radius: 20px; overflow: hidden;
+    background: radial-gradient(120% 90% at 50% 25%, var(--bg1), var(--bg2));
+    border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent);
+    box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 35%, transparent), inset 0 0 22px rgba(0,0,0,.3);
+    transition: background 1.2s, border-color 1.2s, box-shadow 1.2s; }
+  /* focus: slowly turning swirls in the Pokemon's colors */
+  .card::before, .card::after { content: ""; position: absolute; left: -60%; top: -60%; width: 220%; height: 220%; pointer-events: none;
+    background: conic-gradient(from 0deg, transparent 0 8%, var(--sw1) 14%, transparent 24% 40%, var(--sw2) 48%, transparent 58% 72%, var(--sw1) 80%, transparent 90%);
+    filter: blur(14px); animation: swirl 70s linear infinite; mix-blend-mode: screen; opacity: .85; transition: opacity 1.2s; }
+  .card::after { background: conic-gradient(from 90deg, transparent 0 18%, var(--sw2) 26%, transparent 36% 58%, var(--sw1) 66%, transparent 76%);
+    animation: swirl 110s linear infinite reverse; opacity: .7; }
+  @keyframes swirl { to { transform: rotate(360deg); } }
+  body.break .card::before, body.break .card::after { opacity: 0; }
+  .card > * { position: relative; z-index: 1; }
+  /* break: a quiet landscape whose sky follows the time of day (morning, day, evening, night; colors in SCENES in timer.js) */
+  .dusk { position: absolute !important; inset: 0; z-index: 0 !important; pointer-events: none; opacity: 0; transition: opacity 1.4s;
+    background: linear-gradient(180deg, var(--s0) 0%, var(--s1) 45%, var(--s2) 72%, var(--s3) 86%, var(--s4) 100%); }
+  .dusk .h0 { fill: var(--h0); } .dusk .h1 { fill: var(--h1); } .dusk .h2 { fill: var(--h2); } .dusk .cl { fill: var(--cloud); }
+  .dusk .sun, .dusk .sunglow { fill: var(--sun); transform: translateY(calc(var(--bp) * 8px)); transition: transform 2s linear; }
+  .moon { position: absolute; left: 22px; top: 30px; width: 15px; height: 15px; border-radius: 50%; box-shadow: inset -4px -2px 0 0 #f4f0d8;
+    opacity: 0; transform: translateY(calc(var(--bp) * 8px)) rotate(-20deg); transition: transform 2s linear; }
+  body.tod-night .moon { opacity: .9; }
+  body.tod-night .dusk .sun, body.tod-night .dusk .sunglow { display: none; }
+  body.break .dusk { opacity: 1; }
+  .dusk svg { position: absolute; left: 0; bottom: 0; width: 100%; }
+  .cloud { animation: drift 40s linear infinite; }
+  .cloud.b { animation-duration: 58s; animation-delay: -20s; }
+  @keyframes drift { from { transform: translateX(-60px); } to { transform: translateX(200px); } }
+  .stars i { position: absolute; width: 1.5px; height: 1.5px; border-radius: 50%; background: #fff; animation: tw 7s ease-in-out infinite; }
+  .stars i:nth-child(n+13) { display: none; }
+  body.tod-night .stars i:nth-child(n+13) { display: block; }
+  body.tod-morning .stars, body.tod-day .stars { display: none; }
+  @keyframes tw { 0%,100% { opacity: .08; } 50% { opacity: .6; } }
+  /* seasons, breaks only: snow (Dec to Feb), petals (Mar to May), fireflies at dusk and night (Jun to Aug), leaves (Sep to Nov) */
+  .season { position: absolute; inset: 0; pointer-events: none; }
+  .season i { position: absolute; top: -8px; width: 3px; height: 3px; border-radius: 50%; background: #fff; opacity: 0;
+    animation: fall 15s linear infinite; }
+  @keyframes fall { 0% { transform: translate(0, 0) rotate(0); opacity: 0; } 8% { opacity: .55; } 50% { transform: translate(10px, 140px) rotate(160deg); }
+    92% { opacity: .5; } 100% { transform: translate(-4px, 285px) rotate(320deg); opacity: 0; } }
+  body.season-spring .season i { width: 4px; height: 3px; border-radius: 60% 0; background: #ffc6dc; }
+  body.season-fall .season i { width: 4px; height: 4px; border-radius: 0 70%; background: #e99a4a; }
+  body.season-summer .season i { top: auto; bottom: 18%; width: 2.5px; height: 2.5px; background: #f6ff9c; box-shadow: 0 0 4px #f6ff9c; animation-name: firefly; }
+  @keyframes firefly { 0%,100% { transform: translate(0, 0); opacity: 0; } 30% { opacity: .55; } 50% { transform: translate(8px, -14px); opacity: .15; }
+    70% { opacity: .5; } 85% { transform: translate(-6px, -24px); } }
+  body.season-summer:not(.tod-evening):not(.tod-night) .season { display: none; }
+  /* a gentle dim late at night (10pm to 5am) */
+  .dim { position: absolute !important; inset: 0; z-index: 0 !important; pointer-events: none; background: rgba(8,6,20,.18); opacity: 0; transition: opacity 3s; }
+  body.late .dim { opacity: 1; }
+  .top { height: 24px; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 7px 0 11px; white-space: nowrap;
+    color: color-mix(in srgb, var(--accent2) 75%, white); font-size: 9px; font-weight: 800; letter-spacing: 1.4px; text-shadow: 0 0 2px rgba(10,0,20,.6); }
+    /* a faint shade in the theme's dark color keeps the small top row readable when a swirl passes behind it */
+  .top { background: linear-gradient(180deg, color-mix(in srgb, var(--bg2) 30%, transparent) 0 70%, transparent); }
+  body.break .top { background: none; }
+  .grip { display: flex; gap: 2.5px; align-items: center; }
+  .grip i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .55; }
+  .topr { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .flames { display: flex; gap: 1.5px; align-items: center; font-size: 9px; letter-spacing: 0; flex-shrink: 0; }
+  .flames b { margin-left: 2px; font-weight: 800; }
+  .flames svg { width: 7px; height: 9px; }
+  .x { flex-shrink: 0; width: 17px; height: 17px; border-radius: 50%; border: none; background: rgba(255,255,255,.12); color: #fff;
+    font-size: 9px; line-height: 17px; cursor: pointer; opacity: .6; }
+  .x:hover { opacity: 1; background: rgba(255,255,255,.25); }
+  .stage { position: relative; width: 124px; height: 124px; margin: 0 auto; }
+  .ring { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 6; stroke-linecap: round; }
+  .ring .bg { stroke: rgba(255,255,255,.1); }
+  .ring .fg { stroke: var(--accent); filter: drop-shadow(0 0 4px var(--accent)); transition: stroke 1.2s, filter 1.5s; }
+  body.lastmin .ring .fg { filter: drop-shadow(0 0 8px var(--accent)); }
+  .glow { position: absolute; left: 50%; top: 54%; width: 84px; height: 84px; transform: translate(-50%, -50%); border-radius: 50%;
+    background: radial-gradient(circle, color-mix(in srgb, var(--accent) 45%, transparent), transparent 70%); animation: pulse 9s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: .6; transform: translate(-50%,-50%) scale(.97); } 50% { opacity: .85; transform: translate(-50%,-50%) scale(1.02); } }
+  .shadow { position: absolute; left: 50%; bottom: 17px; width: 58px; height: 8px; transform: translateX(-50%); border-radius: 50%; background: rgba(0,0,0,.4); }
+  .mon { position: absolute !important; left: 50%; bottom: 20px; transform: translateX(-50%); max-width: 112px; max-height: 98px; object-fit: contain; }
+  .mon.swap { animation: swapin .7s ease; }
+  @keyframes swapin { from { opacity: 0; transform: translateX(-50%) translateY(8px) scale(.85); } to { opacity: 1; transform: translateX(-50%); } }
+  body.paused .glow { animation-play-state: paused; }
+  body.paused .mon { filter: grayscale(.6) brightness(.8); }
+  .time { text-align: center; color: #fff; font-size: 27px; font-weight: 800; letter-spacing: .5px; margin-top: -2px; font-variant-numeric: tabular-nums;
+    text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent), 0 2px 6px rgba(20,0,30,.45); }
+  .label { text-align: center; color: var(--accent2); font-size: 9.5px; font-weight: 700; margin-top: 1px; height: 13px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; text-shadow: 0 0 2px rgba(10,0,20,.6), 0 1px 4px rgba(20,0,30,.55); }
+  .row { display: flex; justify-content: center; align-items: center; gap: 7px; margin-top: 7px; }
+  .btn { height: 24px; width: 30px; border-radius: 12px; border: none; cursor: pointer; display: grid; place-items: center;
+    background: rgba(255,255,255,.13); color: #fff; transition: background .2s, transform .1s; }
+  .btn svg { width: 11px; height: 11px; fill: currentColor; }
+  .btn:hover { background: rgba(255,255,255,.25); }
+  .btn:active { transform: scale(.92); }
+  .btn.main { background: var(--accent); color: var(--ink); width: 40px; }
+  .foot { display: flex; justify-content: center; align-items: center; gap: 5px; margin-top: 9px; color: rgba(255,255,255,.78); font-size: 9px; font-weight: 700; }
+  .pill { height: 18px; min-width: 20px; padding: 0 5px; border-radius: 9px; border: none; cursor: pointer;
+    background: rgba(255,255,255,.12); color: rgba(255,255,255,.85); font-size: 9.5px; font-weight: 800; }
+  .pill:hover { background: rgba(255,255,255,.25); }
+  .pill.on { background: color-mix(in srgb, var(--accent) 55%, transparent); color: #fff; }
+  .mins { min-width: 30px; text-align: center; color: #fff; font-size: 10px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .sep { width: 1px; height: 12px; background: rgba(255,255,255,.25); margin: 0 3px; }
+  .pop { animation: pop .6s ease; }
+  @keyframes pop { 0% { transform: scale(1); } 40% { transform: scale(1.06); } 100% { transform: scale(1); } }
+  .today { white-space: nowrap; font-size: 8.5px; font-weight: 800; letter-spacing: .3px; background: none; border: none; color: inherit; cursor: pointer;
+    padding: 1px 4px; border-radius: 6px; font-family: inherit; font-variant-numeric: tabular-nums; }
+  .today:hover { background: rgba(255,255,255,.16); }
+  .keep { display: none; margin: 8px auto 0; height: 18px; padding: 0 8px; border-radius: 8px; border: none; cursor: pointer;
+    background: color-mix(in srgb, var(--accent) 60%, transparent); color: #fff; font-size: 9px; font-weight: 800; font-family: inherit; }
+  .keep:hover { filter: brightness(1.15); }
+  body.break .keep { display: block; }
+  body.break .foot { display: none; }
+  .hist { position: absolute !important; inset: 24px 6px 6px; z-index: 5 !important; border-radius: 14px; padding: 8px 10px; display: none;
+    background: rgba(18,10,30,.92); color: #fff; font-size: 10px; font-weight: 700; }
+  body.showhist .hist { display: block; }
+  .hist h4 { font-size: 9px; letter-spacing: 1.2px; color: var(--accent2); margin-bottom: 6px; }
+  .hist .d { white-space: nowrap; display: flex; align-items: center; gap: 6px; height: 17px; font-variant-numeric: tabular-nums; }
+  .hist .d span:first-child { width: 40px; opacity: .85; }
+  .hist .bar { flex: 1; height: 6px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; }
+  .hist .bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+  .hist .d span:last-child { width: 34px; text-align: right; }
+  .hist .tot { margin-top: 6px; padding-top: 5px; border-top: 1px solid rgba(255,255,255,.15); display: flex; justify-content: space-between; color: var(--accent2); }
+  .hist .hint { margin-top: 5px; font-size: 8px; opacity: .55; text-align: center; }
+  /* breaks: the reset and skip buttons get a dark backing so they read over a bright horizon */
+  body.break .btn:not(.main) { background: rgba(20,14,40,.3); }
+  body.break .btn:not(.main):hover { background: rgba(20,14,40,.45); }
+  /* sparkles when the finale arrives and when a break starts; 1 in 8 is the shiny version */
+  #spark { position: absolute !important; left: 50%; top: 58%; width: 0; height: 0; z-index: 2 !important; pointer-events: none; }
+  #spark i { position: absolute; left: -3.5px; top: -3.5px; width: 7px; height: 7px; background: #fff; opacity: 0;
+    clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); }
+  #spark.shiny i { background: #ffe066; width: 9px; height: 9px; }
+  #spark.go i { animation: twinkle .6s ease-out both; }
+  @keyframes twinkle { 0% { opacity: 0; transform: translate(0, 0) scale(.2); } 40% { opacity: .95; transform: translate(var(--x), var(--y)) scale(1); }
+    100% { opacity: 0; transform: translate(var(--x), var(--y)) scale(.3) rotate(45deg); } }
+  /* the newest flame pops once */
+  .flames svg.new { animation: flamepop .5s ease-out; }
+  @keyframes flamepop { 0% { transform: scale(1); } 45% { transform: scale(1.35); } 100% { transform: scale(1); } }
+  /* resize grip (the app handles the drag; this only shows where it is) */
+  .grip-r { position: absolute !important; right: 8px; bottom: 8px; width: 8px; height: 8px; z-index: 3 !important; pointer-events: none; opacity: .32;
+    background: linear-gradient(135deg, transparent 0 45%, #fff 45% 55%, transparent 55% 70%, #fff 70% 80%, transparent 80%); }
+  /* small sizes drop the label and the focus-length row, so what is left stays readable */
+  body.compact .label, body.compact .foot, body.compact .keep { display: none !important; }
+  /* the break scene's motion waits for the break */
+  body:not(.break) .stars i, body:not(.break) .season i, body:not(.break) .cloud { animation-play-state: paused; }
+  /* hidden widget or sleeping displays: draw nothing at all (the timer keeps counting) */
+  body.still .card { display: none; }
+  /* Calm Scenery (menu bar) or macOS Reduce Motion: no sparkles or seasons, swirls and glow hold still */
+  body.calm .season, body.calm #spark { display: none; }
+  body.calm .card::before, body.calm .card::after, body.calm .glow, body.calm .cloud { animation-play-state: paused; }
+  @media (prefers-reduced-motion: reduce) {
+    .season, #spark { display: none; }
+    .card::before, .card::after, .glow, .cloud, .stars i { animation-play-state: paused; }
+  }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div class="dusk">
+    <div class="stars" id="stars"></div>
+    <div class="moon"></div>
+    <div class="season" id="season"></div>
+    <svg viewBox="0 0 180 120" preserveAspectRatio="none">
+      <circle class="sun" cx="122" cy="86" r="15" opacity=".85"/>
+      <circle class="sunglow" cx="122" cy="86" r="24" opacity=".25"/>
+      <g class="cloud" opacity=".35"><ellipse class="cl" cx="30" cy="40" rx="22" ry="4"/><ellipse class="cl" cx="44" cy="37" rx="12" ry="3.5"/></g>
+      <g class="cloud b" opacity=".25"><ellipse class="cl" cx="10" cy="58" rx="18" ry="3.5"/></g>
+      <path d="M0 92 L22 74 L40 86 L62 66 L86 88 L104 78 L128 92 L150 72 L180 90 L180 120 L0 120Z" class="h0" opacity=".8"/>
+      <path d="M0 104 L28 90 L52 102 L80 88 L108 104 L136 92 L160 104 L180 96 L180 120 L0 120Z" class="h1"/>
+      <path d="M0 114 L40 106 L90 114 L140 106 L180 112 L180 120 L0 120Z" class="h2"/>
+    </svg>
+  </div>
+  <div class="dim"></div>
+  <div class="top"><div class="grip"><i></i><i></i><i></i><span id="phaseName" style="margin-left:6px">FOCUS</span></div>
+    <div class="topr"><button class="today" id="today" title="Focused today (click for the last 7 days)">0m</button><div class="flames" id="flames"></div><button class="x" id="quit" title="Hide (the timer keeps running in the menu bar)">✕</button></div></div>
+  <div class="hist" id="hist"></div>
+  <div class="stage">
+    <svg class="ring" viewBox="0 0 124 124"><circle class="bg" cx="62" cy="62" r="56"/><circle class="fg" id="arc" cx="62" cy="62" r="56"/></svg>
+    <div class="glow"></div>
+    <div class="shadow"></div>
+    <img class="mon" id="mon" src="sprites/magmortar.gif" alt="">
+    <div id="spark"></div>
+  </div>
+  <div class="time" id="time">60:00</div>
+  <div class="label" id="label"></div>
+  <div class="row">
+    <button class="btn" id="reset" title="Restart this phase"><svg viewBox="0 0 16 16"><path d="M8 2a6 6 0 1 1-5.66 4h2.18A4 4 0 1 0 8 4v2.5L4.5 3.25 8 0z"/></svg></button>
+    <button class="btn main" id="play" title="Pause / start"><svg id="playIcon" viewBox="0 0 16 16"></svg></button>
+    <button class="btn" id="skip" title="Skip to the next phase"><svg viewBox="0 0 16 16"><path d="M2 2l8 6-8 6zM11 2h3v12h-3z"/></svg></button>
+  </div>
+  <div class="foot">
+    <button class="pill" id="fminus" title="Focus 5 min shorter">−</button>
+    <span class="mins" id="fmins">60m</span>
+    <button class="pill" id="fplus" title="Focus 5 min longer">+</button>
+    <span class="sep"></span>
+    <span>break</span>
+    <button class="pill" id="b5">5</button><button class="pill" id="b10">10</button>
+  </div>
+  <button class="keep" id="keep">still working? keep going</button>
+  <div class="grip-r"></div>
+</div>
+
+<script src="custom.js" onerror="void 0"></script>
+<script src="timer.js"></script>
+</body>
+</html>
