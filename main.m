@@ -151,6 +151,15 @@ static int LoginCommand(NSString *what) {
 @property (weak) AppDelegate *owner;
 @end
 
+// The page. A right-click on the widget opens the same menu as the menu bar countdown, which a crowded menu bar (or the
+// notch) can hide.
+@interface TimerWebView : WKWebView
+@property (weak) id<NSMenuDelegate> owner;
+@end
+@implementation TimerWebView
+- (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event { [self.owner menuNeedsUpdate:menu]; }
+@end
+
 @interface Panel : NSPanel @end
 @implementation Panel
 - (BOOL)canBecomeKeyWindow { return YES; }
@@ -253,12 +262,17 @@ static int LoginCommand(NSString *what) {
 
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     [config.userContentController addScriptMessageHandler:self name:@"app"];
-    self.web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, w, h) configuration:config];
+    TimerWebView *web = [[TimerWebView alloc] initWithFrame:NSMakeRect(0, 0, w, h) configuration:config];
+    web.owner = self;
+    self.web = web;
     [self.web setValue:@NO forKey:@"drawsBackground"];
     self.web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     self.web.navigationDelegate = self;   // only the timer page may load (see decidePolicyForNavigationAction)
 
     NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
+    NSMenu *rightClick = [NSMenu new];   // a right-click on the move dots or the resize corner gets the menu too
+    rightClick.delegate = self;
+    root.menu = rightClick;
     [root addSubview:self.web];
     self.strip = [[DragStrip alloc] initWithFrame:NSMakeRect(0, H - 27, 92, 22)];   // leaves the today total, flames and x clickable
     [root addSubview:self.strip];
@@ -332,6 +346,14 @@ static int LoginCommand(NSString *what) {
                 else if ([cmd hasPrefix:@"scale="]) [weakSelf applyScale:[[cmd substringFromIndex:6] doubleValue] save:NO];
                 else if ([cmd isEqualToString:@"tips"]) [weakSelf showTips];
                 else if ([cmd isEqualToString:@"closetips"]) [weakSelf.tips close];
+                else if ([cmd isEqualToString:@"rightclick"]) {   // what a right-click on the widget would show
+                    NSMenu *m = [[NSMenu alloc] initWithTitle:@""];
+                    [m addItemWithTitle:@"Reload" action:nil keyEquivalent:@""];   // WebKit's own items get replaced
+                    [weakSelf.web willOpenMenu:m withEvent:[NSApp currentEvent]];
+                    NSMutableArray *t = [NSMutableArray new];
+                    for (NSMenuItem *i in m.itemArray) if (!i.isSeparatorItem) [t addObject:i.title];
+                    printf("MENU %s\n", [t componentsJoinedByString:@" | "].UTF8String);
+                }
                 else [weakSelf js:cmd];
                 printf("CMD %s at %.1f\n", cmd.UTF8String, NSDate.date.timeIntervalSince1970); fflush(stdout);
             });
@@ -619,8 +641,8 @@ static int LoginCommand(NSString *what) {
 }
 - (void)doQuit { [self flushThenQuit]; }
 
-// The tips bubble: how to move, resize and find everything, under the menu bar flame, in normal-size text whatever size
-// the widget is. The widget's dots and corner glow while it is open. It shows once on a first launch; Show Tips brings it back.
+// The tips bubble: how to move, resize and find everything, beside the widget, in normal-size text whatever size the
+// widget is. The widget's dots and corner glow while it is open. It shows once on a first launch; Show Tips brings it back.
 - (void)showTips {
     if (self.tips.shown) return;
     if (self.hidden) [self setHidden:NO];
@@ -629,7 +651,7 @@ static int LoginCommand(NSString *what) {
     NSMutableArray *views = [NSMutableArray arrayWithObject:title];
     for (NSArray *tip in @[@[@"Move it:", @" drag the dots at its top left."],
                            @[@"Resize it:", @" drag its bottom-right corner, or pick a size under Size in the menu."],
-                           @[@"Everything else:", @" click the countdown in the menu bar for pause, skip, Pokemon sets and session length."],
+                           @[@"The menu:", @" right-click the widget, or click its countdown in the menu bar, for pause, skip, Pokemon sets and session length."],
                            @[@"Hide or quit:", @" the x on the widget only hides it. Quit from the menu."]]) {
         NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:tip[0]
             attributes:@{NSFontAttributeName: [NSFont boldSystemFontOfSize:12], NSForegroundColorAttributeName: NSColor.labelColor}];
@@ -662,22 +684,16 @@ static int LoginCommand(NSString *what) {
     p.behavior = NSPopoverBehaviorTransient;   // a click anywhere else closes it too
     p.delegate = self;
     self.tips = p;
-    // Under the menu bar countdown, unless it has no room there (hidden behind a notch): then next to the widget.
-    NSView *anchor = self.item.button;
-    NSWindow *bw = anchor.window;
-    BOOL inBar = bw != nil && bw.screen != nil;
-    if (inBar && !NSIsEmptyRect(bw.screen.auxiliaryTopLeftArea)) {
-        NSRect l = bw.screen.auxiliaryTopLeftArea, r = bw.screen.auxiliaryTopRightArea;
-        if (NSIntersectsRect(bw.frame, NSMakeRect(NSMaxX(l), NSMinY(l), NSMinX(r) - NSMaxX(l), l.size.height))) inBar = NO;
-    }
-    if (!inBar) anchor = self.panel.contentView;
-    [p showRelativeToRect:anchor.bounds ofView:anchor preferredEdge:inBar ? NSRectEdgeMinY : NSRectEdgeMaxY];
+    // Beside the widget (left of it, or wherever there is room): it is always on screen, unlike the menu bar countdown,
+    // which a crowded menu bar can hide.
+    NSView *anchor = self.panel.contentView;
+    [p showRelativeToRect:anchor.bounds ofView:anchor preferredEdge:NSRectEdgeMinX];
     if (!self.testMode) [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"welcomed"];
     __weak typeof(self) weakSelf = self;   // the app is in the background, so watch for clicks elsewhere to close it
     self.tipsMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
                                                               handler:^(NSEvent *e) { [weakSelf.tips close]; }];
     [self js:@"tips=1"];
-    if (self.testMode) { printf("TIPS shown %s\n", inBar ? "in the menu bar" : "by the widget"); fflush(stdout); }
+    if (self.testMode) { printf("TIPS shown\n"); fflush(stdout); }
 }
 - (void)closeTips { [self.tips close]; }
 - (void)popoverDidClose:(NSNotification *)n {
