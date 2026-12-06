@@ -1,4 +1,4 @@
-# ShinyStudy
+# ShinyStudy Pomodoro
 
 A tiny always-on-top Pomodoro widget for macOS (the app is called Study Timer), with a shiny Pokemon that changes as your session goes. Focus (15 to 120 min, 60 by default), then a 5 or 10 minute break, repeating. It shows on every desktop, even over full-screen apps, keeps a countdown in the menu bar, tracks your real focus time, and resizes.
 
@@ -7,8 +7,8 @@ A tiny always-on-top Pomodoro widget for macOS (the app is called Study Timer), 
 You need a Mac on macOS 13 or later and the Xcode Command Line Tools (`xcode-select --install`; git needs them too). Nothing else: no Xcode, Homebrew or Swift.
 
 ```sh
-git clone https://github.com/matis-tbc/shinystudy.git
-cd shinystudy
+git clone https://github.com/matis-tbc/shinystudy-pomodoro.git
+cd shinystudy-pomodoro
 ./setup.sh
 ```
 
