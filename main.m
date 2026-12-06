@@ -5,16 +5,57 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 #import <ServiceManagement/ServiceManagement.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 static const CGFloat W = 204, H = 276;          // the widget at 100%, in points
-static const CGFloat HC = 235;                  // compact height: below COMPACT the label and focus-length row are hidden
+static const CGFloat HC = 235;                  // compact height: below COMPACT the label and focus-length row are hidden (index.html)
 static const CGFloat MIN_SCALE = 0.6, MAX_SCALE = 1.4, COMPACT = 0.8;
+static CGFloat HeightFor(CGFloat s) { return round((s < COMPACT ? HC : H) * s); }
 
-// The study log folder comes from Info.plist (build.sh writes it from local.conf or its default).
+// The widget counts as on screen when a 40 x 40 pt piece of it is visible on some display.
+static BOOL OnScreen(NSRect f) {
+    for (NSScreen *s in NSScreen.screens) {
+        NSRect i = NSIntersectionRect(f, s.visibleFrame);
+        if (i.size.width >= 40 && i.size.height >= 40) return YES;
+    }
+    return NO;
+}
+// The size is remembered separately for "laptop screen only" and "a monitor is plugged in", and switches when that changes.
+// New installs start at Mini on a laptop screen and at Medium with a monitor.
+static const CGFloat MINI = 0.6;
+static BOOL HasMonitor(void) {
+    for (NSScreen *s in NSScreen.screens) {
+        NSNumber *n = s.deviceDescription[@"NSScreenNumber"];
+        if (n && !CGDisplayIsBuiltin(n.unsignedIntValue)) return YES;
+    }
+    return NO;
+}
+static NSString *ScaleKey(void) { return HasMonitor() ? @"scaleMonitor" : @"scaleLaptop"; }
+static CGFloat SavedScale(void) {
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    double s = [ud doubleForKey:ScaleKey()];
+    if (s <= 0 && [ud doubleForKey:@"scale"] > 0) {   // earlier versions kept one size: it becomes this setup's size
+        s = [ud doubleForKey:@"scale"];
+        [ud setDouble:s forKey:ScaleKey()];
+        [ud removeObjectForKey:@"scale"];
+    }
+    if (s <= 0) s = HasMonitor() ? 1 : MINI;
+    return MAX(MIN_SCALE, MIN(MAX_SCALE, round(s * 100) / 100));
+}
+static NSRect HomeFrame(CGFloat w, CGFloat h) {   // bottom right of the screen with the menu bar
+    NSScreen *s = NSScreen.screens.firstObject;
+    NSRect v = s ? s.visibleFrame : NSMakeRect(0, 0, 1440, 900);
+    return NSMakeRect(NSMaxX(v) - w - 14, NSMinY(v) + 14, w, h);
+}
+
+// The study log folder comes from Info.plist (build.sh writes it from local.conf or its default). A relative path would
+// point at / (where macOS starts apps), so anything that isn't absolute falls back to the default.
 static NSString *LogDir(void) {
     NSString *d = [NSBundle.mainBundle objectForInfoDictionaryKey:@"StudyTimerLogDir"];
-    if (![d isKindOfClass:NSString.class] || d.length == 0) d = @"~/Library/Application Support/StudyTimer";
-    return d.stringByExpandingTildeInPath;
+    d = [d isKindOfClass:NSString.class] ? d.stringByExpandingTildeInPath : nil;
+    if (!d.isAbsolutePath) d = [@"~/Library/Application Support/StudyTimer" stringByExpandingTildeInPath];
+    return d;
 }
 
 static NSString *LoginStatus(void) {
@@ -66,13 +107,17 @@ static int LoginCommand(NSString *what) {
 - (BOOL)canBecomeKeyWindow { return YES; }
 @end
 
-@interface AppDelegate : NSObject <NSApplicationDelegate, WKScriptMessageHandler, NSMenuDelegate>
+@interface AppDelegate : NSObject <NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, NSMenuDelegate>
 @property (strong) Panel *panel;
 @property (strong) WKWebView *web;
+@property (strong) NSURL *page;
 @property (strong) NSStatusItem *item;
 @property (strong) NSDictionary *status;
 @property (strong) NSString *logPath;
 @property (nonatomic) BOOL hidden;
+@property BOOL asleep;
+@property BOOL logError;
+@property BOOL checkDone;
 @property BOOL testMode;
 @property (strong) id activity;
 @property (strong) dispatch_source_t sigterm;
@@ -89,6 +134,11 @@ static int LoginCommand(NSString *what) {
     NSString *speed = NSProcessInfo.processInfo.environment[@"STUDY_TIMER_SPEED"];   // test mode
     self.testMode = speed != nil;
 
+    // One copy at a time: two copies would overwrite each other's saved history and log every stretch twice.
+    if (!self.testMode)
+        for (NSRunningApplication *a in [NSRunningApplication runningApplicationsWithBundleIdentifier:NSBundle.mainBundle.bundleIdentifier])
+            if (a.processIdentifier != getpid()) { printf("Study Timer is already running (pid %d)\n", a.processIdentifier); exit(0); }
+
     // The study log: one JSON line per stretch of focus. Test runs write to a temp file instead.
     if (self.testMode) self.logPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"study-timer-test-log.jsonl"];
     else {
@@ -96,12 +146,18 @@ static int LoginCommand(NSString *what) {
         self.logPath = [LogDir() stringByAppendingPathComponent:@"study-log.jsonl"];
     }
 
-    NSRect screen = NSScreen.mainScreen ? NSScreen.mainScreen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
-    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"origin"];
-    double savedScale = [NSUserDefaults.standardUserDefaults doubleForKey:@"scale"];
-    _scale = savedScale > 0 ? MAX(MIN_SCALE, MIN(MAX_SCALE, savedScale)) : 1;
-    NSPoint origin = saved ? NSPointFromString(saved) : NSMakePoint(NSMaxX(screen) - W - 14, NSMinY(screen) + 14);
-    self.panel = [[Panel alloc] initWithContentRect:NSMakeRect(origin.x, origin.y, W, H)
+    // Size and place: the widget remembers its size and top-left corner. Test runs start at 100% in the default spot and
+    // never save either, so they can't move the real widget. A spot on a display that is gone falls back to the default.
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    _scale = self.testMode ? 1 : SavedScale();
+    CGFloat w = round(W * _scale), h = HeightFor(_scale);
+    NSString *topLeft = self.testMode ? nil : [ud stringForKey:@"topLeft"];
+    NSString *oldOrigin = self.testMode ? nil : [ud stringForKey:@"origin"];   // earlier versions saved the bottom-left corner
+    NSRect frame = HomeFrame(w, h);
+    if (topLeft) { NSPoint p = NSPointFromString(topLeft); frame.origin = NSMakePoint(p.x, p.y - h); }
+    else if (oldOrigin) frame.origin = NSPointFromString(oldOrigin);
+    if (!OnScreen(frame)) frame = HomeFrame(w, h);
+    self.panel = [[Panel alloc] initWithContentRect:frame
                                           styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                             backing:NSBackingStoreBuffered defer:NO];
     self.panel.level = NSFloatingWindowLevel;
@@ -114,11 +170,12 @@ static int LoginCommand(NSString *what) {
 
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     [config.userContentController addScriptMessageHandler:self name:@"app"];
-    self.web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, W, H) configuration:config];
+    self.web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, w, h) configuration:config];
     [self.web setValue:@NO forKey:@"drawsBackground"];
     self.web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    self.web.navigationDelegate = self;   // only the timer page may load (see decidePolicyForNavigationAction)
 
-    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, W, H)];
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
     [root addSubview:self.web];
     self.strip = [[DragStrip alloc] initWithFrame:NSMakeRect(0, H - 27, 92, 22)];   // leaves the today total, flames and x clickable
     [root addSubview:self.strip];
@@ -130,6 +187,7 @@ static int LoginCommand(NSString *what) {
     NSURL *res = NSBundle.mainBundle.resourceURL;
     NSURL *url = [res URLByAppendingPathComponent:@"index.html"];
     if (speed) url = [NSURL URLWithString:[url.absoluteString stringByAppendingFormat:@"?speed=%@", speed]];
+    self.page = url;
     [self.web loadFileURL:url allowingReadAccessToURL:res];
     __weak typeof(self) weakSelf = self;
     [self applyScale:_scale save:NO];
@@ -140,8 +198,16 @@ static int LoginCommand(NSString *what) {
     NSNotificationCenter *wc = NSWorkspace.sharedWorkspace.notificationCenter;
     [wc addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:nil usingBlock:^(NSNotification *note) { [weakSelf js:@"wake"]; }];
     // Animations pause while the displays sleep (and while the widget is hidden, see setHidden:).
-    [wc addObserverForName:NSWorkspaceScreensDidSleepNotification object:nil queue:nil usingBlock:^(NSNotification *note) { [weakSelf js:@"asleep=1"]; }];
-    [wc addObserverForName:NSWorkspaceScreensDidWakeNotification object:nil queue:nil usingBlock:^(NSNotification *note) { [weakSelf js:@"asleep=0"]; }];
+    [wc addObserverForName:NSWorkspaceScreensDidSleepNotification object:nil queue:nil usingBlock:^(NSNotification *note) { weakSelf.asleep = YES; [weakSelf js:@"asleep=1"]; }];
+    [wc addObserverForName:NSWorkspaceScreensDidWakeNotification object:nil queue:nil usingBlock:^(NSNotification *note) { weakSelf.asleep = NO; [weakSelf js:@"asleep=0"]; }];
+    // A monitor was plugged in or out, or displays were rearranged: use that setup's size, and bring the widget back if it
+    // ended up off every screen.
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) {
+            if (!weakSelf.testMode) { CGFloat s = SavedScale(); if (fabs(s - weakSelf.scale) > 0.001) [weakSelf applyScale:s save:NO]; }
+            NSRect f = weakSelf.panel.frame;
+            if (!OnScreen(f)) [weakSelf.panel setFrame:HomeFrame(f.size.width, f.size.height) display:YES];
+        }];
 
     // Quitting by any route (menu, logout, shutdown, SIGTERM from setup.sh) writes the open stretch to the log first.
     signal(SIGTERM, SIG_IGN);
@@ -159,9 +225,7 @@ static int LoginCommand(NSString *what) {
     self.item.menu = menu;
 
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidMoveNotification object:self.panel queue:nil
-        usingBlock:^(NSNotification *note) {
-            [NSUserDefaults.standardUserDefaults setObject:NSStringFromPoint(weakSelf.panel.frame.origin) forKey:@"origin"];
-        }];
+        usingBlock:^(NSNotification *note) { [weakSelf savePlace]; }];
     if (speed) {
         printf("WINDOW_ID %ld\n", (long)self.panel.windowNumber);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -193,7 +257,15 @@ static int LoginCommand(NSString *what) {
     if (self.terminating) return;
     self.terminating = YES;
     __weak typeof(self) weakSelf = self;
-    void (^quit)(void) = ^{ if (weakSelf.flushed) return; weakSelf.flushed = YES; [NSApp terminate:nil]; };
+    void (^quit)(void) = ^{
+        if (weakSelf.flushed) return;
+        weakSelf.flushed = YES;
+        // a self-test run that never reported back failed (a script error stopped it), so it must not exit 0
+        if (weakSelf.testMode && !weakSelf.checkDone && [NSProcessInfo.processInfo.environment[@"STUDY_TIMER_CHECK_EXIT"] isEqualToString:@"1"]) {
+            printf("ERROR the self-test never finished\n"); fflush(stdout); exit(1);
+        }
+        [NSApp terminate:nil];
+    };
     [self.web evaluateJavaScript:@"cmd('flush')" completionHandler:^(id r, NSError *e) {
         // give WebKit about a second to write the saved state to disk, so the flushed stretch is never logged twice
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), quit);
@@ -214,11 +286,11 @@ static int LoginCommand(NSString *what) {
     return NSTerminateLater;
 }
 
-// Scales the whole widget: the window keeps its top-left corner, the page zooms, and small sizes go compact.
+// Scales the whole widget: the window keeps its top-left corner and the page zooms. Small sizes get a shorter window, and
+// index.html's max-height media query hides the label and the focus-length row there (it sees 235 CSS px instead of 276).
 - (void)applyScale:(CGFloat)s save:(BOOL)save {
     s = MAX(MIN_SCALE, MIN(MAX_SCALE, round(s * 100) / 100));
-    BOOL compact = s < COMPACT;
-    CGFloat w = round(W * s), h = round((compact ? HC : H) * s);
+    CGFloat w = round(W * s), h = HeightFor(s);
     NSRect f = self.panel.frame;
     [self.panel setFrame:NSMakeRect(f.origin.x, NSMaxY(f) - h, w, h) display:YES];
     self.web.frame = NSMakeRect(0, 0, w, h);
@@ -227,9 +299,33 @@ static int LoginCommand(NSString *what) {
     self.grip.frame = NSMakeRect(w - 22 * s, 0, 22 * s, 22 * s);
     [self.panel invalidateCursorRectsForView:self.strip];
     [self.panel invalidateCursorRectsForView:self.grip];
-    [self js:compact ? @"compact=1" : @"compact=0"];
     _scale = s;
-    if (save) [NSUserDefaults.standardUserDefaults setDouble:s forKey:@"scale"];
+    if (save && !self.testMode) [NSUserDefaults.standardUserDefaults setDouble:s forKey:ScaleKey()];
+    if (save) [self savePlace];
+}
+// Saves the widget's top-left corner (it stays put when the size changes). Test runs never save.
+- (void)savePlace {
+    if (self.testMode) return;
+    NSRect f = self.panel.frame;
+    [NSUserDefaults.standardUserDefaults setObject:NSStringFromPoint(NSMakePoint(NSMinX(f), NSMaxY(f))) forKey:@"topLeft"];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"origin"];
+}
+
+// Only the timer's own page may load. WebKit would otherwise open a file or link dropped onto the widget in its place.
+- (void)webView:(WKWebView *)w decidePolicyForNavigationAction:(WKNavigationAction *)a decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+    NSURL *u = a.request.URL;
+    NSString *res = [NSBundle.mainBundle.resourceURL.URLByStandardizingPath.path stringByAppendingString:@"/"];
+    BOOL ours = u.isFileURL && [u.URLByStandardizingPath.path hasPrefix:res];
+    decide(ours ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+// If WebKit's page process dies (a crash, memory pressure), load the page again: its state is saved, so the timer carries on.
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)w {
+    [w loadFileURL:self.page allowingReadAccessToURL:NSBundle.mainBundle.resourceURL];
+}
+// After every load, tell the page what only the app knows.
+- (void)webView:(WKWebView *)w didFinishNavigation:(WKNavigation *)n {
+    [self js:self.hidden ? @"hidden=1" : @"hidden=0"];
+    [self js:self.asleep ? @"asleep=1" : @"asleep=0"];
 }
 
 - (void)setIcon:(NSString *)symbol title:(NSString *)title {
@@ -257,16 +353,20 @@ static int LoginCommand(NSString *what) {
     [self.web callAsyncJavaScript:@"cmd(c)" arguments:@{@"c": c} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
 }
 
+// Appends one line (only ever appends: the file is never rewritten). A failed write shows up in the menu.
 - (void)appendLog:(NSString *)line {
-    NSString *l = [line stringByAppendingString:@"\n"];
-    NSFileHandle *f = [NSFileHandle fileHandleForWritingAtPath:self.logPath];
-    if (!f) { [l writeToFile:self.logPath atomically:YES encoding:NSUTF8StringEncoding error:nil]; return; }
-    [f seekToEndOfFile];
-    [f writeData:[l dataUsingEncoding:NSUTF8StringEncoding]];
-    [f closeFile];
+    NSData *d = [[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+    int fd = open(self.logPath.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CREAT, 0644);
+    BOOL ok = fd >= 0 && write(fd, d.bytes, d.length) == (ssize_t)d.length;
+    int err = errno;
+    if (fd >= 0) close(fd);
+    if (!ok && !self.logError) NSLog(@"Study Timer: can't write the study log %@: %s", self.logPath, strerror(err));
+    if (!ok && self.testMode) { printf("LOG_ERROR %s\n", strerror(err)); fflush(stdout); }
+    self.logError = !ok;
 }
 
 - (void)userContentController:(WKUserContentController *)c didReceiveScriptMessage:(WKScriptMessage *)m {
+    if (!m.frameInfo.isMainFrame || !m.frameInfo.request.URL.isFileURL) return;   // only the timer page itself
     NSString *msg = [m.body isKindOfClass:NSString.class] ? m.body : @"";
     if ([msg isEqualToString:@"hide"]) [self setHidden:YES];
     else if ([msg isEqualToString:@"chime-focus-done"]) [[NSSound soundNamed:@"Glass"] play];
@@ -276,13 +376,14 @@ static int LoginCommand(NSString *what) {
     else if ([msg hasPrefix:@"check:"] && self.testMode) { printf("CHECK %s\n", [msg substringFromIndex:6].UTF8String); fflush(stdout); }
     else if ([msg hasPrefix:@"check-done:"] && self.testMode) {
         int problems = [[msg substringFromIndex:11] intValue];
+        self.checkDone = YES;
         printf("CHECK_DONE %d\n", problems); fflush(stdout);
         if ([NSProcessInfo.processInfo.environment[@"STUDY_TIMER_CHECK_EXIT"] isEqualToString:@"1"]) exit(problems ? 1 : 0);
     }
     else if ([msg hasPrefix:@"status:"]) {
         NSData *d = [[msg substringFromIndex:7] dataUsingEncoding:NSUTF8StringEncoding];
         NSDictionary *s = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
-        if (![s isKindOfClass:NSDictionary.class]) return;
+        if (![s isKindOfClass:NSDictionary.class] || ![s[@"phase"] isKindOfClass:NSString.class] || ![s[@"time"] isKindOfClass:NSString.class]) return;
         self.status = s;
         if (self.testMode) { printf("STATUS %s\n", [msg substringFromIndex:7].UTF8String); fflush(stdout); }
         NSString *phase = s[@"phase"];
@@ -333,7 +434,8 @@ static int LoginCommand(NSString *what) {
     }
     NSMenuItem *size = [m addItemWithTitle:@"Size" action:nil keyEquivalent:@""];
     NSMenu *sizes = [NSMenu new];
-    for (NSArray *p in @[@[@"Small", @0.7], @[@"Medium", @1.0], @[@"Large", @1.25]]) {
+    // Mini drops the label and the length row; Small is the smallest size that keeps them.
+    for (NSArray *p in @[@[@"Mini", @(MINI)], @[@"Small", @0.8], @[@"Medium", @1.0], @[@"Large", @1.25]]) {
         NSMenuItem *i = [self add:sizes title:p[0] action:@selector(doSize:)];
         i.representedObject = p[1];
         i.state = fabs(self.scale - [p[1] doubleValue]) < 0.03 ? NSControlStateValueOn : NSControlStateValueOff;
@@ -342,11 +444,31 @@ static int LoginCommand(NSString *what) {
     NSMenuItem *tip = [sizes addItemWithTitle:@"Or drag the widget's bottom-right corner" action:nil keyEquivalent:@""];
     tip.enabled = NO;
     size.submenu = sizes;
+    // Lengths live here too, because the Small size hides the widget's focus-length row.
+    NSMenuItem *len = [m addItemWithTitle:@"Session Length" action:nil keyEquivalent:@""];
+    NSMenu *lens = [NSMenu new];
+    NSInteger focusMin = [s[@"focusMin"] integerValue], breakMin = [s[@"breakMin"] integerValue];
+    for (NSNumber *n in @[@25, @30, @45, @50, @60, @75, @90, @120]) {
+        NSMenuItem *i = [self add:lens title:[NSString stringWithFormat:@"Focus %@ min", n] action:@selector(doFocusLen:)];
+        i.representedObject = n;
+        i.state = focusMin == n.integerValue ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    [lens addItem:NSMenuItem.separatorItem];
+    for (NSNumber *n in @[@5, @10]) {
+        NSMenuItem *i = [self add:lens title:[NSString stringWithFormat:@"Break %@ min", n] action:@selector(doBreakLen:)];
+        i.representedObject = n;
+        i.state = breakMin == n.integerValue ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    len.submenu = lens;
     NSMenuItem *calm = [self add:m title:@"Calm Scenery" action:@selector(doCalm)];
     calm.state = [s[@"calm"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
     [self add:m title:self.hidden ? @"Show Widget" : @"Hide Widget" action:@selector(doToggle)];
     NSMenuItem *login = [self add:m title:@"Open at Login" action:@selector(doLogin)];
     login.state = SMAppService.mainAppService.status == SMAppServiceStatusEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    if (self.logError) {
+        NSMenuItem *e = [m addItemWithTitle:@"Can't write the study log: check its folder" action:nil keyEquivalent:@""];
+        e.enabled = NO;
+    }
     [self add:m title:@"Open Study Log" action:@selector(doLog)];
     [m addItem:NSMenuItem.separatorItem];
     [self add:m title:@"Quit Study Timer" action:@selector(doQuit)];
@@ -358,6 +480,8 @@ static int LoginCommand(NSString *what) {
 - (void)doShuffle { [self js:@"shuffle"]; }
 - (void)doCalm { [self js:@"calm"]; }
 - (void)doSize:(NSMenuItem *)i { [self applyScale:[i.representedObject doubleValue] save:YES]; }
+- (void)doFocusLen:(NSMenuItem *)i { [self js:[NSString stringWithFormat:@"focus=%@", i.representedObject]]; }
+- (void)doBreakLen:(NSMenuItem *)i { [self js:[NSString stringWithFormat:@"breakmin=%@", i.representedObject]]; }
 - (void)doToggle { [self setHidden:!self.hidden]; }
 - (void)doLog {
     if (![NSFileManager.defaultManager fileExistsAtPath:self.logPath]) [self appendLog:@"{\"note\":\"study log started\"}"];
@@ -386,7 +510,9 @@ static int LoginCommand(NSString *what) {
 - (void)mouseUp:(NSEvent *)e { [self.owner applyScale:self.owner.scale save:YES]; }
 - (void)resetCursorRects {
     NSCursor *c = NSCursor.crosshairCursor;
+#if defined(__MAC_15_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_15_0   // the call only exists in the macOS 15 SDK; older tools skip it
     if (@available(macOS 15.0, *)) c = [NSCursor frameResizeCursorFromPosition:NSCursorFrameResizePositionBottomRight inDirections:NSCursorFrameResizeDirectionsAll];
+#endif
     [self addCursorRect:self.bounds cursor:c];
 }
 @end
