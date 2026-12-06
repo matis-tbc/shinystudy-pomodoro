@@ -14,7 +14,7 @@
  --accent: #ff6fcf; --accent2: #ffd6f2; --bg1: #d2508f; --bg2: #4a1450; --sw1: rgba(150,70,255,.65); --sw2: rgba(255,150,225,.5); --ink: #2a0628; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: 100%; height: 100%; background: transparent; overflow: hidden;
-    font-family: -apple-system, "SF Pro Rounded", "Helvetica Neue", sans-serif; user-select: none; -webkit-user-select: none; cursor: default; }
+    font-family: -apple-system, "Helvetica Neue", sans-serif; user-select: none; -webkit-user-select: none; cursor: default; }
   .card { position: absolute; inset: 5px; border-radius: 20px; overflow: hidden;
     background: radial-gradient(120% 90% at 50% 25%, var(--bg1), var(--bg2));
     border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent);
@@ -107,16 +107,16 @@
   .pill { height: 18px; min-width: 20px; padding: 0 5px; border-radius: 9px; border: none; cursor: pointer;
     background: rgba(255,255,255,.12); color: rgba(255,255,255,.85); font-size: 9.5px; font-weight: 800; }
   .pill:hover { background: rgba(255,255,255,.25); }
-  .pill.on { background: color-mix(in srgb, var(--accent) 55%, transparent); color: #fff; }
+  .pill.on { background: var(--accent); color: var(--ink); }   /* the play button's pair: the self-test holds it to 4.5:1 */
   .mins { min-width: 30px; text-align: center; color: #fff; font-size: 10px; font-weight: 800; font-variant-numeric: tabular-nums; }
   .sep { width: 1px; height: 12px; background: rgba(255,255,255,.25); margin: 0 3px; }
   .pop { animation: pop .6s ease; }
-  @keyframes pop { 0% { transform: scale(1); } 40% { transform: scale(1.06); } 100% { transform: scale(1); } }
+  @keyframes pop { 0% { transform: scale(1); } 40% { transform: scale(1.03); } 100% { transform: scale(1); } }
   .today { white-space: nowrap; font-size: 8.5px; font-weight: 800; letter-spacing: .3px; background: none; border: none; color: inherit; cursor: pointer;
     padding: 1px 4px; border-radius: 6px; font-family: inherit; font-variant-numeric: tabular-nums; }
   .today:hover { background: rgba(255,255,255,.16); }
   .keep { display: none; margin: 8px auto 0; height: 18px; padding: 0 8px; border-radius: 8px; border: none; cursor: pointer;
-    background: color-mix(in srgb, var(--accent) 60%, transparent); color: #fff; font-size: 9px; font-weight: 800; font-family: inherit; }
+    background: var(--accent); color: var(--ink); font-size: 9px; font-weight: 800; font-family: inherit; }
   .keep:hover { filter: brightness(1.15); }
   body.break .keep { display: block; }
   body.break .foot { display: none; }
@@ -148,8 +148,9 @@
   /* resize grip (the app handles the drag; this only shows where it is) */
   .grip-r { position: absolute !important; right: 8px; bottom: 8px; width: 8px; height: 8px; z-index: 3 !important; pointer-events: none; opacity: .32;
     background: linear-gradient(135deg, transparent 0 45%, #fff 45% 55%, transparent 55% 70%, #fff 70% 80%, transparent 80%); }
-  /* small sizes drop the label and the focus-length row, so what is left stays readable */
-  body.compact .label, body.compact .foot, body.compact .keep { display: none !important; }
+  /* small sizes (below 80%) get a shorter window, 235 CSS px instead of 276: drop the label and the length row so the rest
+     stays readable (the menu bar has Session Length) */
+  @media (max-height: 255px) { .label, .foot, .keep { display: none !important; } }
   /* the break scene's motion waits for the break */
   body:not(.break) .stars i, body:not(.break) .season i, body:not(.break) .cloud { animation-play-state: paused; }
   /* hidden widget or sleeping displays: draw nothing at all (the timer keeps counting) */
@@ -160,6 +161,7 @@
   @media (prefers-reduced-motion: reduce) {
     .season, #spark { display: none; }
     .card::before, .card::after, .glow, .cloud, .stars i { animation-play-state: paused; }
+    .pop, .mon.swap, .flames svg.new { animation: none; }
   }
 </style>
 </head>
@@ -209,6 +211,13 @@
   <div class="grip-r"></div>
 </div>
 
+<script>   // script errors, including ones in custom.js, reach the app (test runs print them as ERROR lines)
+  (() => {
+    const report = m => { try { webkit.messageHandlers.app.postMessage("error:" + m); } catch (e) {} };
+    window.onerror = (m, src, line) => report(m + " (" + String(src).split("/").pop() + " line " + line + ")");
+    window.onunhandledrejection = e => report(String(e.reason && e.reason.message || e.reason));
+  })();
+</script>
 <script src="custom.js" onerror="void 0"></script>
 <script src="timer.js"></script>
 </body>

@@ -1,7 +1,8 @@
 // Study Timer logic: phases, the Pokemon rotation and sets, focused-time counting, the day history, the scenery and the study log.
 const q = new URLSearchParams(location.search);
-const SPEED = Number(q.get("speed") || 1);            // test mode: speed=60 makes a minute last a second
-const KEY = SPEED === 1 ? "studytimer" : "studytimer-test";
+const TEST = q.has("speed");                          // test mode (the app passes speed whenever STUDY_TIMER_SPEED is set)
+const SPEED = Number(q.get("speed")) || 1;            // speed=60 makes a minute last a second
+const KEY = TEST ? "studytimer-test" : "studytimer";  // test runs never touch the real saved state
 const DAY_START_HOUR = 4;                              // a study day runs 4am to 4am, so late nights count for the day they started
 
 // Every Pokemon: its sprite (a Pokemon Showdown ani-shiny name; setup.sh downloads sprites/<src>.gif), a theme in its shiny
@@ -106,9 +107,11 @@ const MATCH_CHANCE = 0.35;   // if Charizard, Pikachu, Eevee, Lapras or Alcremie
 // A custom Pokemon can use file: "sprites-custom/name.png" instead of src.
 (function merge(c) {
   if (!c) return;
-  Object.assign(MON, c.mon || {});
-  for (const [p, names] of Object.entries(c.pools || {})) if (POOLS[p]) for (const n of names) if (!POOLS[p].others.includes(n)) POOLS[p].others.push(n);
-  Object.assign(SETS, c.sets || {});
+  try {   // a mistake in custom.js is reported (test runs print it) but never stops the timer
+    Object.assign(MON, c.mon || {});
+    for (const [p, names] of Object.entries(c.pools || {})) if (POOLS[p]) for (const n of names) if (!POOLS[p].others.includes(n)) POOLS[p].others.push(n);
+    Object.assign(SETS, c.sets || {});
+  } catch (e) { try { webkit.messageHandlers.app.postMessage("error:custom.js: " + e.message); } catch (x) {} }
 })(window.CUSTOM);
 
 // ---------- state ----------
@@ -119,8 +122,7 @@ if (!S.days) S.days = {};
 if (!SETS[S.set]) S.set = DEFAULT_SET;
 if (!S.seed) S.seed = Math.random().toString(36).slice(2, 10);   // this install's own shuffle order for Weekly Mix
 const $ = id => document.getElementById(id);
-function native(msg) { try { webkit.messageHandlers.app.postMessage(msg); } catch (e) {} }
-window.onerror = (m, src, line) => native("error:" + m + " (timer.js line " + line + ")");   // test runs print these
+function native(msg) { try { webkit.messageHandlers.app.postMessage(msg); } catch (e) {} }   // no app around (a plain browser): skip
 function pad(n) { return String(n).padStart(2, "0"); }
 function dayKey(t) { const d = new Date(t - DAY_START_HOUR * 3600e3); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
 function today() { const k = dayKey(Date.now()); S.days[k] = S.days[k] || { ms: 0, done: 0 }; return S.days[k]; }
@@ -181,11 +183,14 @@ function credit(ms) {
   S.seg.ms += ms;
   if (S.seg.ms >= 15 * 60000) flushSeg();   // long stretches are logged in 15-minute pieces, so a crash loses at most 15 min of the log
 }
-function flushSeg() {
+function flushSeg(end = Date.now()) {
   const g = S.seg; S.seg = null;
   if (!g || g.ms < 1000) return;
-  native("log:" + JSON.stringify({ day: dayKey(g.start), start: new Date(g.start).toISOString(), end: new Date().toISOString(), kind: g.kind, min: Math.round(g.ms / 600) / 100, session_length: S.focusMin }));
+  native("log:" + JSON.stringify({ day: dayKey(g.start), start: new Date(g.start).toISOString(), end: new Date(end).toISOString(), kind: g.kind, min: Math.round(g.ms / 600) / 100, session_length: S.focusMin }));
+  save();   // right away, so a crash can't bring back a stretch that is already in the log
 }
+// A stretch left open by a crash or a force quit is logged as it was, ending where its counting stopped.
+if (S.seg) flushSeg(S.seg.start + S.seg.ms / SPEED);
 
 // ---------- phases ----------
 let sparkleSoon = false, popFlame = false;
@@ -267,7 +272,10 @@ function fitSprite() {   // small sprites get scaled up (up to 1.6x), big ones d
 }
 $("mon").onload = fitSprite;
 $("mon").onerror = () => { const img = $("mon"); if (img.dataset.fell) return; img.dataset.fell = "1"; img.src = "sprites/magmortar.gif"; };   // one fallback, never a loop
-function lineFor(name, t) { let h = S.lineSeed || 0; for (const ch of name) h += ch.charCodeAt(0); return t.lines[h % t.lines.length]; }   // one line per slice
+function lineFor(name, t) {   // one line per slice
+  const L = t.lines && t.lines.length ? t.lines : ["let's go"];
+  let h = S.lineSeed || 0; for (const ch of name) h += ch.charCodeAt(0); return L[h % L.length];
+}
 const FL = '<svg viewBox="0 0 10 13"><path d="M5 0 C9 4 10 8 8 11 C7 12.5 3 12.5 2 11 C0 8 2 6 3 3 C4 6 5 6 5 0Z" fill="currentColor"/></svg>';
 function paint(pop) {
   const ph = S.phase, name = who(), t = MON[name] || MON.Magmortar, B = document.body.classList;
@@ -316,7 +324,9 @@ function tick() {
     $("time").textContent = fmt(left);
     $("arc").style.strokeDashoffset = C * (1 - frac());
     if (S.running && left <= 0) {
-      if (S.phase === "focus") { today().done += 1; popFlame = true; native("chime-focus-done"); startPhase("break"); }
+      // it ended while the Mac slept or the app was closed: nobody saw it, so start a fresh focus (no session counted, no chime)
+      if (now - S.endAt > 5 * 60000) startPhase("focus");
+      else if (S.phase === "focus") { today().done += 1; popFlame = true; native("chime-focus-done"); startPhase("break"); }
       else { native("chime-break-done"); startPhase("focus"); }
     } else if (who() !== shown) paint();
   }
@@ -324,7 +334,7 @@ function tick() {
   const flashing = !!flash && now < flash.until; if (wasFlash && !flashing) paint(); wasFlash = flashing;
   $("today").textContent = short(today().ms);
   const st = JSON.stringify({ phase: S.phase, running: S.running, time: $("time").textContent, today: dur(today().ms), done: today().done,
-    set: S.set, weekly: SETS[S.set] === "weekly", calm: !!S.calm, sets: setsInfo() });
+    set: S.set, weekly: SETS[S.set] === "weekly", calm: !!S.calm, sets: setsInfo(), focusMin: S.focusMin, breakMin: S.breakMin });
   if (st !== lastStatus) { lastStatus = st; native("status:" + st); }
 }
 
@@ -349,6 +359,12 @@ async function selfTest() {
   for (const name of Object.keys(MON)) if (!pooled.has(name)) bad(name + " is in MON but in no pool");
   for (const [s, v] of Object.entries(SETS)) if (Array.isArray(v)) for (const x of v) if (!MON[x]) bad('set "' + s + '" names an unknown Pokemon: ' + x);
   for (const s of Object.keys(SETS)) for (const p of Object.keys(POOLS)) { const a = active(p, s); if (a.others.length < (p === "mid" ? 3 : 1)) bad('set "' + s + '" leaves ' + p + " with " + a.others.length); }
+  // a list set that names fewer than 3 in a part uses everyone there (by design): say so, it is not a problem
+  for (const [s, v] of Object.entries(SETS)) if (Array.isArray(v)) for (const [p, pool] of Object.entries(POOLS)) {
+    const named = pool.others.filter(n => MON[n] && v.includes(n)).length;
+    if (named < 3) native("check:note: set \"" + s + "\" names " + named + " in " + p + ", so that part uses everyone");
+  }
+  for (const [name, t] of Object.entries(MON)) if (!Array.isArray(t.lines) || !t.lines.length) bad(name + " has no lines");
   // readability, measured where the text sits: the label and the top row over the card gradient (plus a swirl passing behind),
   // break labels over every sky. All text here is under 14px, so 4.5:1 on the gradient; at a swirl's brightest moment at least
   // 2.5:1 (the text carries a tight dark outline for those moments).
@@ -423,12 +439,13 @@ window.cmd = c => {
     case "calm": S.calm = !S.calm; save(); paint(); break;
     case "hidden": vis.hidden = v === "1"; still(); break;
     case "asleep": vis.asleep = v === "1"; still(); break;
-    case "compact": document.body.classList.toggle("compact", v === "1"); break;
+    case "focus": if (Number(v) > 0) setFocus(Number(v)); break;
+    case "breakmin": if (v === "5" || v === "10") { S.breakMin = Number(v); save(); paint(); } break;
     case "mon": pinned = MON[v] ? v : null; paint(true); break;            // test helpers from here down
     case "scene": forced.tod = SCENES[v] ? v : null; sceneShown = ""; paint(); break;
     case "season": forced.season = v || null; sceneShown = ""; paint(); break;
-    case "check": selfTest(); break;
-    case "reset": if (KEY !== "studytimer") { localStorage.removeItem(KEY); location.reload(); } break;
+    case "check": selfTest().catch(e => { native("check:the self-test crashed: " + e.message); native("check-done:1"); }); break;
+    case "reset": if (TEST) { localStorage.removeItem(KEY); location.reload(); } break;
   }
 };
 for (let i = 0; i < 16; i++) { const st = document.createElement("i"); st.style.left = (Math.random() * 100) + "%"; st.style.top = (Math.random() * 45) + "%";
