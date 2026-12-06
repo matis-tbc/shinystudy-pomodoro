@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 
 static const CGFloat W = 204, H = 276;          // the widget at 100%, in points
 static const CGFloat HC = 235;                  // compact height: below COMPACT the label and focus-length row are hidden (index.html)
@@ -74,16 +75,20 @@ static NSRect KeepInside(NSRect f) {
     if (NSMaxY(f) > NSMaxY(v)) f.origin.y = NSMaxY(v) - f.size.height;
     return f;
 }
-// Writes all of d to the end of a file, creating it if needed.
+// Writes all of d to the end of a file, creating it if needed. A write that fails partway is undone, so the file never
+// ends in a cut-off line.
 static BOOL AppendAll(NSString *path, NSData *d, int *err) {
-    int fd = open(path.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CREAT, 0644);
+    int fd = open(path.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0) { *err = errno; return NO; }
+    struct stat st;
+    off_t size = fstat(fd, &st) == 0 ? st.st_size : -1;
     const char *p = d.bytes; size_t left = d.length; BOOL ok = YES;
     while (left > 0) {
         ssize_t n = write(fd, p, left);
         if (n < 0) { if (errno == EINTR) continue; *err = errno; ok = NO; break; }
         p += n; left -= (size_t)n;
     }
+    if (!ok && size >= 0) ftruncate(fd, size);
     close(fd);
     return ok;
 }
@@ -164,6 +169,8 @@ static int LoginCommand(NSString *what) {
 @property BOOL logError;
 @property BOOL checkDone;
 @property int scriptErrors;
+@property BOOL linesLost;
+@property (strong) id tipsMonitor;
 @property BOOL resizing;
 @property (copy) NSString *pendingPath;
 @property (strong) NSMutableArray<NSDate *> *reloads;
@@ -183,34 +190,37 @@ static int LoginCommand(NSString *what) {
     NSString *speed = NSProcessInfo.processInfo.environment[@"STUDY_TIMER_SPEED"];   // test mode
     self.testMode = speed != nil;
 
-    // One copy at a time: two copies would overwrite each other's saved history and log every stretch twice. The lock is
-    // the app's own (test runs never take it), and macOS drops it when the app quits or crashes. A copy that is still
-    // quitting gets 3 seconds to finish.
+    // One copy at a time: two copies would overwrite each other's saved history and log every stretch twice. The lock file
+    // is in Application Support (macOS empties temp folders), test runs never take it, and macOS drops the lock when the
+    // app quits or crashes. A copy that is still quitting gets 3 seconds to finish.
+    NSString *support = [@"~/Library/Application Support/StudyTimer" stringByExpandingTildeInPath];
     if (!self.testMode) {
-        NSString *lock = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSBundle.mainBundle.bundleIdentifier stringByAppendingString:@".lock"]];
-        int fd = open(lock.fileSystemRepresentation, O_RDWR | O_CREAT, 0600);   // stays open while the app runs
+        [NSFileManager.defaultManager createDirectoryAtPath:support withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *lock = [support stringByAppendingPathComponent:[NSBundle.mainBundle.bundleIdentifier stringByAppendingString:@".lock"]];
+        int fd = open(lock.fileSystemRepresentation, O_RDWR | O_CREAT | O_CLOEXEC, 0600);   // stays open while the app runs
         if (fd >= 0) {
             int tries = 0;
             while (flock(fd, LOCK_EX | LOCK_NB) != 0) {
                 if (++tries > 30) { printf("Study Timer is already running\n"); exit(0); }
                 usleep(100000);
             }
+        } else {   // no lock file: fall back to asking macOS which copies are running
+            for (NSRunningApplication *a in [NSRunningApplication runningApplicationsWithBundleIdentifier:NSBundle.mainBundle.bundleIdentifier])
+                if (a.processIdentifier != getpid()) { printf("Study Timer is already running (pid %d)\n", a.processIdentifier); exit(0); }
         }
     }
 
     // The study log: one JSON line per stretch of focus. Test runs write to a temp file instead. A line that can't be
     // written waits in a pending file in Application Support and goes into the log first once it can be written.
-    NSString *support = [@"~/Library/Application Support/StudyTimer" stringByExpandingTildeInPath];
     if (self.testMode) {
         self.logPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"study-timer-test-log.jsonl"];
         self.pendingPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"study-timer-test-pending.jsonl"];
     } else {
         [NSFileManager.defaultManager createDirectoryAtPath:LogDir() withIntermediateDirectories:YES attributes:nil error:nil];
-        [NSFileManager.defaultManager createDirectoryAtPath:support withIntermediateDirectories:YES attributes:nil error:nil];
         self.logPath = [LogDir() stringByAppendingPathComponent:@"study-log.jsonl"];
         self.pendingPath = [support stringByAppendingPathComponent:[NSString stringWithFormat:@"pending-%@.jsonl", NSBundle.mainBundle.bundleIdentifier]];
     }
-    self.logError = [NSFileManager.defaultManager fileExistsAtPath:self.pendingPath];
+    [self appendLog:nil];   // lines kept from an earlier failure go in now, if the log can be written again
 
     // Size and place: the widget remembers its frame. Test runs start at 100% in the default spot and never save either,
     // so they can't move the real widget. A spot on a display that is gone falls back to the default.
@@ -278,6 +288,7 @@ static int LoginCommand(NSString *what) {
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:nil
         usingBlock:^(NSNotification *note) {
             if (NSScreen.screens.count == 0) return;   // mid-change; another notice follows
+            weakSelf.resizing = NO;
             if (!weakSelf.testMode) { CGFloat s = SavedScale(); if (fabs(s - weakSelf.scale) > 0.001) [weakSelf applyScale:s save:NO]; }
             NSRect f = weakSelf.panel.frame, g = OnScreen(f) ? KeepInside(f) : HomeFrame(f.size.width, f.size.height);
             if (!NSEqualRects(f, g)) [weakSelf.panel setFrame:g display:YES];
@@ -397,7 +408,7 @@ static int LoginCommand(NSString *what) {
     decide(ours ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
 // If WebKit's page process dies (a crash, memory pressure), load the page again: its state is saved, so the timer carries
-// on. At most 3 reloads a minute, then one a minute, so a page that keeps crashing can't spin the CPU.
+// on. After 3 reloads within a minute the next one waits a minute, so a page that keeps crashing can't spin the CPU.
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)w {
     if (!self.reloads) self.reloads = [NSMutableArray new];
     [self.reloads filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDate *d, NSDictionary *b) { return -d.timeIntervalSinceNow < 60; }]];
@@ -444,20 +455,30 @@ static int LoginCommand(NSString *what) {
     [self.web callAsyncJavaScript:@"cmd(c)" arguments:@{@"c": c} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
 }
 
-// Appends one line (only ever appends: the log is never rewritten). Lines that couldn't be written earlier go in first,
-// in order. A line that can't be written now waits in the pending file, and the menu says so until it gets in.
+// Appends one line (only ever appends: the log is never rewritten); nil only retries kept lines. Lines that couldn't be
+// written earlier wait in the pending file (always written whole) and go in first, in order. When the log can't be
+// written, everything waiting is kept, and the menu says so until it gets in.
 - (void)appendLog:(NSString *)line {
-    NSData *d = [[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
-    NSData *pending = [NSData dataWithContentsOfFile:self.pendingPath];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    BOOL hasPending = [fm fileExistsAtPath:self.pendingPath];
+    NSData *pending = hasPending ? [NSData dataWithContentsOfFile:self.pendingPath] : nil;
+    BOOL unreadable = hasPending && !pending;
     NSMutableData *all = [NSMutableData dataWithData:pending ?: [NSData data]];
-    [all appendData:d];
-    int err = 0, err2 = 0;
-    BOOL ok = AppendAll(self.logPath, all, &err);
-    if (ok && pending.length) [NSFileManager.defaultManager removeItemAtPath:self.pendingPath error:nil];
-    if (!ok && !AppendAll(self.pendingPath, d, &err2)) NSLog(@"Study Timer: can't keep the line for later either: %s", strerror(err2));
+    if (line) [all appendData:[[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]];
+    if (!all.length) {   // nothing to write (an empty pending file is just removed)
+        if (pending) [fm removeItemAtPath:self.pendingPath error:nil];
+        self.logError = unreadable; self.linesLost = NO;
+        return;
+    }
+    int err = 0;
+    BOOL ok = AppendAll(self.logPath, all, &err), kept = YES;
+    if (ok && pending && ![fm removeItemAtPath:self.pendingPath error:nil]) [[NSData data] writeToFile:self.pendingPath atomically:YES];
+    if (!ok) kept = !unreadable && [all writeToFile:self.pendingPath atomically:YES];
     if (!ok && !self.logError) NSLog(@"Study Timer: can't write the study log %@: %s", self.logPath, strerror(err));
-    if (!ok && self.testMode) { printf("LOG_ERROR %s\n", strerror(err)); fflush(stdout); }
-    self.logError = !ok;
+    if (!ok && !kept) NSLog(@"Study Timer: can't keep the study log's lines for later either (%@)", self.pendingPath);
+    if (!ok && self.testMode) { printf("LOG_ERROR %s\n", strerror(err)); if (!kept) printf("LOG_LOST\n"); fflush(stdout); }
+    self.logError = !ok || unreadable;
+    self.linesLost = !ok && !kept;
 }
 
 - (void)userContentController:(WKUserContentController *)c didReceiveScriptMessage:(WKScriptMessage *)m {
@@ -496,6 +517,7 @@ static int LoginCommand(NSString *what) {
 }
 - (void)menuNeedsUpdate:(NSMenu *)m {
     [m removeAllItems];
+    if (self.logError) [self appendLog:nil];   // maybe the folder works again
     NSDictionary *s = self.status ?: @{};
     NSString *phase = s[@"phase"] ?: @"focus";
     BOOL running = [s[@"running"] boolValue];
@@ -565,7 +587,8 @@ static int LoginCommand(NSString *what) {
     NSMenuItem *login = [self add:m title:@"Open at Login" action:@selector(doLogin)];
     login.state = SMAppService.mainAppService.status == SMAppServiceStatusEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     if (self.logError) {
-        NSMenuItem *e = [m addItemWithTitle:@"Can't write the study log: check its folder (lines are kept)" action:nil keyEquivalent:@""];
+        NSMenuItem *e = [m addItemWithTitle:self.linesLost ? @"Can't write the study log or keep its lines: check free space"
+                                                          : @"Can't write the study log: check its folder (lines are kept)" action:nil keyEquivalent:@""];
         e.enabled = NO;
     }
     [self add:m title:@"Show Tips" action:@selector(showTips)];
@@ -579,7 +602,7 @@ static int LoginCommand(NSString *what) {
 - (void)doSet:(NSMenuItem *)i { [self js:[@"set=" stringByAppendingString:i.representedObject]]; }
 - (void)doShuffle { [self js:@"shuffle"]; }
 - (void)doCalm { [self js:@"calm"]; }
-- (void)doSize:(NSMenuItem *)i { [self applyScale:[i.representedObject doubleValue] save:YES]; }
+- (void)doSize:(NSMenuItem *)i { self.resizing = NO; [self applyScale:[i.representedObject doubleValue] save:YES]; }
 - (void)doFocusLen:(NSMenuItem *)i { [self js:[NSString stringWithFormat:@"focus=%@", i.representedObject]]; }
 - (void)doBreakLen:(NSMenuItem *)i { [self js:[NSString stringWithFormat:@"breakmin=%@", i.representedObject]]; }
 - (void)doToggle { [self setHidden:!self.hidden]; }
@@ -599,15 +622,14 @@ static int LoginCommand(NSString *what) {
 // The tips bubble: how to move, resize and find everything, under the menu bar flame, in normal-size text whatever size
 // the widget is. The widget's dots and corner glow while it is open. It shows once on a first launch; Show Tips brings it back.
 - (void)showTips {
-    if (!self.item.button.window || self.tips.shown) return;
-    if (!self.testMode) [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"welcomed"];
+    if (self.tips.shown) return;
     if (self.hidden) [self setHidden:NO];
     NSTextField *title = [NSTextField labelWithString:@"Study Timer is running"];
     title.font = [NSFont boldSystemFontOfSize:13];
     NSMutableArray *views = [NSMutableArray arrayWithObject:title];
     for (NSArray *tip in @[@[@"Move it:", @" drag the dots at its top left."],
                            @[@"Resize it:", @" drag its bottom-right corner, or pick a size under Size in the menu."],
-                           @[@"Everything else:", @" click the flame up here for pause, skip, Pokemon sets and session length."],
+                           @[@"Everything else:", @" click the countdown in the menu bar for pause, skip, Pokemon sets and session length."],
                            @[@"Hide or quit:", @" the x on the widget only hides it. Quit from the menu."]]) {
         NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:tip[0]
             attributes:@{NSFontAttributeName: [NSFont boldSystemFontOfSize:12], NSForegroundColorAttributeName: NSColor.labelColor}];
@@ -640,12 +662,30 @@ static int LoginCommand(NSString *what) {
     p.behavior = NSPopoverBehaviorTransient;   // a click anywhere else closes it too
     p.delegate = self;
     self.tips = p;
-    [p showRelativeToRect:self.item.button.bounds ofView:self.item.button preferredEdge:NSRectEdgeMinY];
+    // Under the menu bar countdown, unless it has no room there (hidden behind a notch): then next to the widget.
+    NSView *anchor = self.item.button;
+    NSWindow *bw = anchor.window;
+    BOOL inBar = bw != nil && bw.screen != nil;
+    if (inBar && !NSIsEmptyRect(bw.screen.auxiliaryTopLeftArea)) {
+        NSRect l = bw.screen.auxiliaryTopLeftArea, r = bw.screen.auxiliaryTopRightArea;
+        if (NSIntersectsRect(bw.frame, NSMakeRect(NSMaxX(l), NSMinY(l), NSMinX(r) - NSMaxX(l), l.size.height))) inBar = NO;
+    }
+    if (!inBar) anchor = self.panel.contentView;
+    [p showRelativeToRect:anchor.bounds ofView:anchor preferredEdge:inBar ? NSRectEdgeMinY : NSRectEdgeMaxY];
+    if (!self.testMode) [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"welcomed"];
+    __weak typeof(self) weakSelf = self;   // the app is in the background, so watch for clicks elsewhere to close it
+    self.tipsMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
+                                                              handler:^(NSEvent *e) { [weakSelf.tips close]; }];
     [self js:@"tips=1"];
-    if (self.testMode) { printf("TIPS shown\n"); fflush(stdout); }
+    if (self.testMode) { printf("TIPS shown %s\n", inBar ? "in the menu bar" : "by the widget"); fflush(stdout); }
 }
 - (void)closeTips { [self.tips close]; }
-- (void)popoverDidClose:(NSNotification *)n { self.tips = nil; [self js:@"tips=0"]; }
+- (void)popoverDidClose:(NSNotification *)n {
+    if (self.tipsMonitor) { [NSEvent removeMonitor:self.tipsMonitor]; self.tipsMonitor = nil; }
+    self.tips = nil;
+    [self js:@"tips=0"];
+    if (self.testMode) { printf("TIPS closed\n"); fflush(stdout); }
+}
 @end
 
 @implementation ResizeGrip {
