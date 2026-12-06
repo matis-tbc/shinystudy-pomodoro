@@ -1,0 +1,79 @@
+#!/bin/zsh
+# Builds "Study Timer.app" from main.m, index.html and timer.js.
+# Settings, highest priority first: environment variables, then local.conf (optional, never committed), then defaults.
+#   STUDY_TIMER_APP_DIR    where the app goes            (default ~/Applications)
+#   STUDY_TIMER_APP_NAME   the app's name                (default Study Timer)
+#   STUDY_TIMER_BUNDLE_ID  macOS bundle id; the timer's saved state and login item belong to it (default local.studytimer)
+#   STUDY_TIMER_LOG_DIR    folder for study-log.jsonl    (default ~/Library/Application Support/StudyTimer)
+#   STUDY_TIMER_FORCE=1    replace an existing app even if its bundle id differs
+# ./build.sh --print-app prints where the app goes and exits.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+typeset -A conf
+if [[ -f local.conf ]]; then
+  while IFS='=' read -r k v || [[ -n "$k" ]]; do
+    [[ -z "$k" || "$k" == \#* ]] && continue
+    v="${v%\"}"; v="${v#\"}"
+    conf[$k]="$v"
+  done < local.conf
+fi
+setting() {   # setting NAME DEFAULT
+  local env_value="${(P)1:-}"
+  if [[ -n "$env_value" ]]; then print -r -- "$env_value"
+  elif [[ -n "${conf[$1]:-}" ]]; then print -r -- "${conf[$1]}"
+  else print -r -- "$2"; fi
+}
+APP_DIR=$(setting STUDY_TIMER_APP_DIR "$HOME/Applications")
+APP_NAME=$(setting STUDY_TIMER_APP_NAME "Study Timer")
+BUNDLE_ID=$(setting STUDY_TIMER_BUNDLE_ID "local.studytimer")
+LOG_DIR=$(setting STUDY_TIMER_LOG_DIR "~/Library/Application Support/StudyTimer")
+APP_DIR="${APP_DIR/#\~/$HOME}"
+if [[ ! "$BUNDLE_ID" =~ '^[A-Za-z0-9.-]+$' ]]; then echo "build.sh: bundle id may only use letters, digits, dots and dashes: $BUNDLE_ID" >&2; exit 1; fi
+
+APP="$APP_DIR/$APP_NAME.app"
+RES="$APP/Contents/Resources"
+# Never silently replace a different install: its saved history belongs to its own bundle id.
+if [[ -f "$APP/Contents/Info.plist" ]]; then
+  existing=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Contents/Info.plist" 2>/dev/null || true)
+  if [[ -n "$existing" && "$existing" != "$BUNDLE_ID" && "${STUDY_TIMER_FORCE:-}" != "1" ]]; then
+    echo "build.sh: $APP already exists with bundle id $existing, not $BUNDLE_ID." >&2
+    echo "  Replacing it would make its saved history look gone. Use a different STUDY_TIMER_APP_DIR or STUDY_TIMER_APP_NAME," >&2
+    echo "  set STUDY_TIMER_BUNDLE_ID=$existing (for example in local.conf), or rerun with STUDY_TIMER_FORCE=1." >&2
+    exit 1
+  fi
+fi
+if [[ "${1:-}" == "--print-app" ]]; then print -r -- "$APP"; exit 0; fi   # setup.sh asks where the app goes
+mkdir -p "$APP/Contents/MacOS" "$RES"
+clang -fobjc-arc -O2 -mmacosx-version-min=13.0 -o "$APP/Contents/MacOS/StudyTimer" main.m \
+  -framework Cocoa -framework WebKit -framework ServiceManagement
+cp index.html timer.js "$RES/"
+rm -f "$RES/custom.js"; [[ -f custom.js ]] && cp custom.js "$RES/"
+rm -rf "$RES/sprites" "$RES/sprites-custom"
+mkdir -p "$RES/sprites"
+if [[ -d sprites ]] && [[ -n "$(ls sprites 2>/dev/null)" ]]; then cp -R sprites/ "$RES/sprites/"
+else echo "build.sh: warning: sprites/ is empty, run ./setup.sh to download them" >&2; fi
+[[ -d sprites-custom ]] && cp -R sprites-custom "$RES/sprites-custom"
+
+PLIST="$APP/Contents/Info.plist"
+cat > "$PLIST" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Study Timer</string>
+  <key>CFBundleIdentifier</key><string>local.studytimer</string>
+  <key>CFBundleExecutable</key><string>StudyTimer</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>3.0</string>
+  <key>CFBundleVersion</key><string>3.0</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>StudyTimerLogDir</key><string></string>
+</dict></plist>
+PLIST
+plutil -replace CFBundleName -string "$APP_NAME" "$PLIST"
+plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$PLIST"
+plutil -replace StudyTimerLogDir -string "$LOG_DIR" "$PLIST"
+codesign --force -s - "$APP" >/dev/null 2>&1 || echo "build.sh: warning: ad-hoc codesign failed (the app still runs)" >&2
+echo "built: $APP"
