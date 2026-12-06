@@ -152,8 +152,7 @@
   body:hover .grip-r { opacity: .6; }
   body:hover .grip i { opacity: .85; }
   body.tips .grip i { opacity: 1; background: var(--accent); animation: tipglow 1.2s ease-in-out infinite; }
-  body.tips .grip-r { opacity: 1; animation: tipfade 1.2s ease-in-out infinite;   /* same size: it sits right by the break pills */
-    background: linear-gradient(135deg, transparent 0 45%, var(--accent) 45% 55%, transparent 55% 70%, var(--accent) 70% 80%, transparent 80%); }
+  body.tips .grip-r { opacity: 1; animation: tipfade 1.2s ease-in-out infinite; }   /* white and the same size: it sits by the break pills */
   @keyframes tipglow { 50% { transform: scale(1.4); } }
   @keyframes tipfade { 50% { opacity: .45; } }
   /* small sizes (below 80%) get a shorter window, 235 CSS px instead of 276: drop the label and the length row so the rest
