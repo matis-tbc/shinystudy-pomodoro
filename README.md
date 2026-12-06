@@ -27,49 +27,50 @@ The script checks macOS and the Command Line Tools, downloads any missing sprite
 
 ## Using it
 
-- **Widget:** bottom right at first. Drag the dots at its top left to move it, and drag its bottom-right corner to resize it (60 to 140%). Below 80% it hides the label and the focus-length row. The x only hides it; quit from the menu bar.
-- **Menu bar:** a flame and the countdown (a moon on breaks, a pause icon when paused). The menu has today's total, pause/resume, skip, keep going on a break, Pokemon sets, Size, Calm Scenery, show/hide, Open at Login, Open Study Log and Quit.
+- **Widget:** bottom right at first. Drag the dots at its top left to move it. Resize it from the menu bar (Size: Mini, Small, Medium, Large) or by dragging its bottom-right corner (60 to 140%). It starts at Mini on a laptop screen and at Medium with a monitor, remembers a size for each, and switches when you plug a monitor in or out. Below 80% (Mini) it hides the label and the focus-length row (Session Length in the menu bar sets them). It comes back where you left it, and if that display is gone, at the bottom right. The x only hides it; quit from the menu bar.
+- **Menu bar:** a flame and the countdown (a moon on breaks, a pause icon when paused). The menu has today's total, pause/resume, skip, keep going on a break, Pokemon sets, Size, Session Length, Calm Scenery, show/hide, Open at Login, Open Study Log and Quit.
 - **Rotation:** a focus session has five equal slices: a fire type to start (Magmortar 30% of the time), three from the fun mix, then a finale (a Mega or a Gigantamax form). Breaks bring a sleepy one (Rampardos 30%).
 - **Sets** (menu bar > Pokemon):
   - **Weekly Mix** (the default) brings a new cast every Monday and cycles through everyone over a few weeks; **Shuffle This Week** rerolls it.
   - **Everyone**, **Classic** (the original 22) and **New Arrivals** are fixed sets.
 - **Scenery:** break skies follow the time of day (morning, day, evening, night) and the season (snow, petals, fireflies, leaves). Focus stays calm on purpose. **Calm Scenery** in the menu, or macOS Reduce Motion, turns the extras off.
-- **Time tracking:** counts real focused time (focus plus "keep going" overtime) per study day, 4am to 4am. Click today's total for the last 7 days. Gaps over 5 minutes (the Mac slept) are not counted.
-- **Study log:** one JSON line per stretch of focus (pieces of at most 15 minutes) in `~/Library/Application Support/StudyTimer/study-log.jsonl`. Menu bar > Open Study Log shows it.
+- **Time tracking:** counts real focused time (focus plus "keep going" overtime) per study day, 4am to 4am. Click today's total for the last 7 days. Gaps over 5 minutes (the Mac slept) are not counted, and a session that ended while the Mac slept or the app was closed starts over instead of counting as done.
+- **Study log:** one JSON line per stretch of focus (pieces of at most 15 minutes) in `~/Library/Application Support/StudyTimer/study-log.jsonl`. Menu bar > Open Study Log shows it. If it can't be written, the menu says so.
 
 ## Customize
 
 - **Add a Pokemon:** find its name in [Showdown's shiny animated sprites](https://play.pokemonshowdown.com/sprites/ani-shiny/) (the file name without `.gif`). Add an entry to `MON` in `timer.js` (sprite name, colors, two short lines) and put its display name in a pool in `POOLS`. Then run `./setup.sh`, which downloads the sprite and rebuilds, and run the self-test below.
 - **Odds:** `FAV_CHANCE` (and each pool's `fav`), `MATCH_CHANCE` and `WEEKLY_SIZE` at the top of `timer.js`.
 - **Focus length:** the widget's minus and plus buttons; the default for new installs is `focusMin` in `timer.js`.
-- **Private additions:** `custom.js` is loaded if it exists and is never committed, so `git pull` never conflicts. Use it for your own sets or for Pokemon with your own art:
+- **Private additions:** `custom.js` is loaded if it exists and is never committed, so `git pull` never conflicts. Use it for your own sets or for Pokemon with your own art. A set should name at least 3 in each part (start, mid, end, rest); a part with fewer uses everyone, and the self-test notes it.
   ```js
   window.CUSTOM = {
-    sets: { "Fire Only": ["Magmortar", "Charizard", "Infernape"] },
+    sets: { "Starters and Naps": ["Charizard", "Infernape", "Blaziken", "Pikachu", "Eevee", "Mew", "G-Max Charizard",
+            "G-Max Pikachu", "Mega Gengar", "Snorlax", "Wooper", "Chansey"] },
     mon: { "My Pokemon": { file: "sprites-custom/mine.png", accent: "#ff8a2b", accent2: "#ffe9cf", bg1: "#6b5e5e", bg2: "#1c1416",
            sw1: "rgba(247,128,17,.5)", sw2: "rgba(255,90,70,.35)", ink: "#2a1205", lines: ["line one", "line two"] } },
     pools: { end: ["My Pokemon"] },
   };
   ```
-- **This Mac's settings:** an optional `local.conf` (never committed) with `STUDY_TIMER_APP_DIR`, `STUDY_TIMER_APP_NAME`, `STUDY_TIMER_BUNDLE_ID` or `STUDY_TIMER_LOG_DIR` lines, for example `STUDY_TIMER_LOG_DIR=~/Documents/study`.
+- **This Mac's settings:** an optional `local.conf` (never committed) with `STUDY_TIMER_APP_DIR`, `STUDY_TIMER_APP_NAME`, `STUDY_TIMER_BUNDLE_ID` or `STUDY_TIMER_LOG_DIR` lines (full paths), for example `STUDY_TIMER_LOG_DIR=~/study`. A log folder in Documents, Desktop or iCloud makes macOS ask for permission, again after every rebuild.
 
 ## Develop
 
 - **Source:** `index.html` (the look), `timer.js` (logic, Pokemon, themes, scenery, self-test), `main.m` (window, menu bar, log file, login item, resizing), `build.sh`, `setup.sh`. Objective-C, not Swift, so it builds with only the Command Line Tools.
 - **Rebuild and restart:** `./setup.sh` (or `./build.sh`, then quit from the menu and reopen).
 - **Command line:** `"$HOME/Applications/Study Timer.app/Contents/MacOS/StudyTimer" --config` shows the app, bundle id, log path and login state; `--login on|off|status` sets Open at Login.
-- **Fast test:** a minute lasts a second; test runs keep their own saved state and log to `$TMPDIR/study-timer-test-log.jsonl`.
+- **Fast test:** a minute lasts a second; test runs keep their own saved state (and start at 100% in the default spot) and log to `$TMPDIR/study-timer-test-log.jsonl`.
   ```sh
   STUDY_TIMER_SPEED=60 STUDY_TIMER_TEST_CMDS="2:mon=Pikachu,6:break,7:scene=night,12:quit" \
     "$HOME/Applications/Study Timer.app/Contents/MacOS/StudyTimer"
   ```
   `STUDY_TIMER_TEST_CMDS` runs commands at those seconds:
   - controls: `play`, `skip`, `keep`, `newfocus`, `break`, `hist`, `done`, `flush`, `hide`, `show`, `quit`
-  - choices: `set=NAME`, `shuffle`, `calm`, `scale=0.7`
+  - choices: `set=NAME`, `shuffle`, `calm`, `scale=0.7`, `focus=45`, `breakmin=5`
   - test only: `mon=NAME` (pin a Pokemon), `scene=morning|day|evening|night`, `season=winter|spring|summer|fall`, `reset` (fresh test state), `check`
 
   The output prints `WINDOW_ID`, so `screencapture -l<WINDOW_ID> shot.png` captures only the widget.
-- **Self-test:** `STUDY_TIMER_SPEED=60 STUDY_TIMER_CHECK_EXIT=1 STUDY_TIMER_TEST_CMDS="1:reset,3:check" "<app>/Contents/MacOS/StudyTimer"`. It checks sprites, names, sets, text contrast on every theme and sky, and labels that would get cut off. It prints `CHECK` lines and exits 0 only when nothing is wrong. Script errors print as `ERROR` lines.
+- **Self-test:** `STUDY_TIMER_SPEED=60 STUDY_TIMER_CHECK_EXIT=1 STUDY_TIMER_TEST_CMDS="1:reset,3:check,30:quit" "<app>/Contents/MacOS/StudyTimer"`. It checks sprites, names, sets, text contrast on every theme and sky, and labels that would get cut off. It prints `CHECK` lines and exits 0 only when nothing is wrong; a run that never finishes exits 1. Script errors print as `ERROR` lines.
 
 ## License
 

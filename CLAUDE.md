@@ -12,10 +12,10 @@ This repo is a small macOS app: an always-on-top Pomodoro widget with shiny Poke
    - **Some sprites failed to download:** usually a network hiccup. Run setup again; it only fetches what is missing.
    - **"already exists with bundle id":** another copy is installed there. Ask before using `--force`: replacing it hides that copy's saved history.
    - **"needs approval" for Open at Login:** System Settings > General > Login Items just opened; they switch Study Timer on there.
-4. Confirm it works: `"$HOME/Applications/Study Timer.app/Contents/MacOS/StudyTimer" --config` prints the app path, log path and login state, and `pgrep -x StudyTimer` shows it running. Then ask them to look:
+4. Confirm it works: `"$(./build.sh --print-app)/Contents/MacOS/StudyTimer" --config` prints the app path, log path and login state, and `pgrep -x StudyTimer` shows it running. Then ask them to look:
    - the widget at the bottom right of the screen
    - a flame with a countdown in the menu bar
-   - how to use it: drag the dots at the widget's top left to move it, and its bottom-right corner to resize it; the menu bar flame has the rest
+   - how to use it: drag the dots at the widget's top left to move it, and its bottom-right corner to resize it; the menu bar flame has the rest (sets, size, session length, Calm Scenery)
 5. Do not use `sudo`, and do not install Homebrew, Xcode, Swift or anything else. The Command Line Tools are the only requirement.
 
 ## Customizing (they ask, you edit)
@@ -24,18 +24,20 @@ This repo is a small macOS app: an always-on-top Pomodoro widget with shiny Poke
   1. Find its Showdown name, the file name at `https://play.pokemonshowdown.com/sprites/ani-shiny/<name>.gif` (check it exists with `curl -sI`).
   2. Add a `MON` entry in `timer.js` in the same style as its neighbors: `src`, the colors taken from the shiny sprite, and two short lines.
   3. Add its display name to one pool in `POOLS`: `start` (fire types), `mid` (fun mix), `end` (Megas and G-Max) or `rest` (breaks).
-  4. Run `./setup.sh --login no`. It downloads the new sprite, rebuilds and restarts; it never turns off a login item unless asked, but pass the answer they gave before.
+  4. Run `./setup.sh` with no `--login` flag. It downloads the new sprite, rebuilds and restarts, and leaves Open at Login as it is.
   5. Run the self-test.
 - **Change the odds:** `FAV_CHANCE` and each pool's `fav`; `MATCH_CHANCE`; `WEEKLY_SIZE`.
+- **Size:** menu bar > Size (Mini 60%, Small 80%, Medium, Large) or drag the widget's corner. Mini is the default on a laptop screen, Medium with a monitor; each setup keeps its own size.
 - **Change the focus length:** the widget's minus and plus buttons (15 to 120 min). The new-install default is `focusMin` in the state defaults in `timer.js`.
 - **Their own sets, or Pokemon with their own art:** put them in `custom.js` (example in the README). It is never committed, so `git pull` stays clean.
-- **Where the study log goes:** `STUDY_TIMER_LOG_DIR=...` in `local.conf`, then rerun setup.
+- **Where the study log goes:** `STUDY_TIMER_LOG_DIR=...` (a full path) in `local.conf`, then rerun setup. Avoid Documents, Desktop and iCloud folders: macOS asks for permission there, again after every rebuild. If writing ever fails, the menu says so.
 
 ## Rebuild and test fast
 
-- Rebuild and restart: `./setup.sh --login <their answer>`, or `./build.sh` and then quit and reopen the app.
+- Rebuild and restart: `./setup.sh` (no `--login` flag: Open at Login stays as it is), or `./build.sh` and then quit and reopen the app.
 - Self-test, which must end with `CHECK_DONE 0` and print no `ERROR` lines:
-  `STUDY_TIMER_SPEED=60 STUDY_TIMER_CHECK_EXIT=1 STUDY_TIMER_TEST_CMDS="1:reset,3:check,20:quit" "$HOME/Applications/Study Timer.app/Contents/MacOS/StudyTimer"`
+  `STUDY_TIMER_SPEED=60 STUDY_TIMER_CHECK_EXIT=1 STUDY_TIMER_TEST_CMDS="1:reset,3:check,20:quit" "$(./build.sh --print-app)/Contents/MacOS/StudyTimer"`
+  Test runs keep their own saved state, size and position, so they never disturb the real widget.
 - See a specific Pokemon: add `mon=NAME` to the test commands. Capture only the widget with `screencapture -l<WINDOW_ID>` (the run prints `WINDOW_ID`).
 - Text contrast:
   - small text needs 4.5:1 on its background

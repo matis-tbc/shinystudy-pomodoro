@@ -9,3 +9,4 @@ custom.js
 *.local.md
 .claude/
 .DS_Store
+.gstack/
