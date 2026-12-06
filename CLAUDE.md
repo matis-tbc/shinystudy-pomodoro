@@ -14,8 +14,8 @@ This repo is a small macOS app: an always-on-top Pomodoro widget with shiny Poke
    - **"needs approval" for Open at Login:** System Settings > General > Login Items just opened; they switch Study Timer on there.
 4. Confirm it works: `"$(./build.sh --print-app)/Contents/MacOS/StudyTimer" --config` prints the app path, log path and login state, and `pgrep -x StudyTimer` shows it running. Then ask them to look:
    - the widget at the bottom right of the screen
-   - a flame with a countdown in the menu bar, and under it a tips bubble the first time (Show Tips in the menu brings it back)
-   - how to use it: drag the dots at the widget's top left to move it, and its bottom-right corner to resize it; the menu bar flame has the rest (sets, size, session length, Calm Scenery)
+   - a flame with a countdown in the menu bar (a full menu bar can hide it), and a tips bubble beside the widget the first time (Show Tips in the menu brings it back)
+   - how to use it: drag the dots at the widget's top left to move it, and its bottom-right corner to resize it; right-clicking the widget or clicking the menu bar countdown opens the menu with the rest (sets, size, session length, Calm Scenery)
 5. Do not use `sudo`, and do not install Homebrew, Xcode, Swift or anything else. The Command Line Tools are the only requirement.
 
 ## Customizing (they ask, you edit)

@@ -71,7 +71,7 @@ if (( ${#pids} )); then
   say "Quitting the running Study Timer first (it saves the current stretch to the log)"
   kill -TERM $pids
   for i in {1..50}; do [[ -z "$(ours)" ]] && break; sleep 0.1; done
-  [[ -z "$(ours)" ]] || fail "Study Timer didn't quit within 5 seconds. Quit it from its menu bar flame, then run ./setup.sh again."
+  [[ -z "$(ours)" ]] || fail "Study Timer didn't quit within 5 seconds. Quit it from its menu (right-click the widget), then run ./setup.sh again."
 fi
 
 # 5. Build and install. If the build fails, the copy that was running is reopened (build.sh compiles before it changes
@@ -91,7 +91,7 @@ case "$LOGIN" in
   yes) "$EXE" --login on >/dev/null 2>&1; s=$(login_status)
        [[ "$s" == on ]] && say "Open at Login: on" || say "Open at Login: $s (System Settings just opened; switch Study Timer on there)" ;;
   no)  "$EXE" --login off >/dev/null 2>&1; say "Open at Login: off" ;;
-  *)   say "Open at Login: $(login_status). Change it any time from the menu bar flame > Open at Login." ;;
+  *)   say "Open at Login: $(login_status). Change it any time from its menu (right-click the widget) > Open at Login." ;;
 esac
 
 # 7. Launch, and say where to look.
@@ -100,7 +100,7 @@ if (( LAUNCH )); then
   for i in {1..50}; do [[ -n "$(ours)" ]] && break; sleep 0.1; done
   if [[ -n "$(ours)" ]]; then
     say "Study Timer is running. The widget is at the bottom right of the screen (drag its top-left dots to move it, its"
-    say "bottom-right corner to resize it), and a flame with the countdown sits in the menu bar."
+    say "bottom-right corner to resize it). Right-click it, or click its countdown in the menu bar, for the menu."
   else
     say "Study Timer didn't show up yet. Open it with Spotlight: $(basename "$APP" .app)"
   fi

@@ -1,18 +1,18 @@
-# Study Timer
+# ShinyStudy
 
-A tiny always-on-top Pomodoro widget for macOS, with a shiny Pokemon that changes as your session goes. Focus (15 to 120 min, 60 by default), then a 5 or 10 minute break, repeating. It shows on every desktop, even over full-screen apps, keeps a countdown in the menu bar, tracks your real focus time, and resizes.
+A tiny always-on-top Pomodoro widget for macOS (the app is called Study Timer), with a shiny Pokemon that changes as your session goes. Focus (15 to 120 min, 60 by default), then a 5 or 10 minute break, repeating. It shows on every desktop, even over full-screen apps, keeps a countdown in the menu bar, tracks your real focus time, and resizes.
 
 ## Quick start
 
 You need a Mac on macOS 13 or later and the Xcode Command Line Tools (`xcode-select --install`; git needs them too). Nothing else: no Xcode, Homebrew or Swift.
 
 ```sh
-git clone https://github.com/matis-tbc/study-timer.git
-cd study-timer
+git clone https://github.com/matis-tbc/shinystudy.git
+cd shinystudy
 ./setup.sh
 ```
 
-The widget appears at the bottom right, with a countdown in the menu bar, and a tips bubble shows you the basics.
+The widget appears at the bottom right, with a countdown in the menu bar, and a tips bubble beside it shows you the basics.
 
 With [Claude Code](https://claude.com/claude-code) you can skip the commands: run `claude` in the folder and say **"set up the study timer"**. It runs the setup, fixes anything missing and checks that the widget shows up. Later you can ask it to add a Pokemon, change the lengths or move the study log.
 
@@ -30,7 +30,7 @@ The script checks macOS and the Command Line Tools, downloads any missing sprite
 ## Using it
 
 - **Widget:** bottom right at first. Drag the dots at its top left to move it. Resize it from the menu bar (Size: Mini, Small, Medium, Large) or by dragging its bottom-right corner (60 to 140%). It starts at Mini on a laptop screen and at Medium with a monitor, remembers a size for each, and switches when you plug a monitor in or out. Below 80% (Mini) it hides the label and the focus-length row (Session Length in the menu bar sets them). It comes back where you left it (at the bottom right if that display is gone), and it is pulled back fully on screen when it opens, changes size or a display changes. The x only hides it; quit from the menu bar.
-- **Menu bar:** a flame and the countdown (a moon on breaks, a pause icon when paused). The first time it opens, a bubble under the flame shows the basics (Show Tips in the menu brings it back). The menu has today's total, pause/resume, skip, keep going on a break, Pokemon sets, Size, Session Length, Calm Scenery, show/hide, Open at Login, Show Tips, Open Study Log and Quit.
+- **Menu:** click the countdown in the menu bar (a flame, a moon on breaks, a pause icon when paused), or right-click the widget: a full menu bar can hide the countdown, and the right-click menu is the same. The first time it opens, a bubble beside the widget shows the basics (Show Tips in the menu brings it back). The menu has today's total, pause/resume, skip, keep going on a break, Pokemon sets, Size, Session Length, Calm Scenery, show/hide, Open at Login, Show Tips, Open Study Log and Quit.
 - **Rotation:** a focus session has five equal slices: a fire type to start (Magmortar 30% of the time), three from the fun mix, then a finale (a Mega or a Gigantamax form). Breaks bring a sleepy one (Rampardos 30%).
 - **Sets** (menu bar > Pokemon):
   - **Weekly Mix** (the default) brings a new cast every Monday and cycles through everyone over a few weeks; **Shuffle This Week** rerolls it.
