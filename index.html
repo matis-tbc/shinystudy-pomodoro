@@ -148,6 +148,14 @@
   /* resize grip (the app handles the drag; this only shows where it is) */
   .grip-r { position: absolute !important; right: 8px; bottom: 8px; width: 8px; height: 8px; z-index: 3 !important; pointer-events: none; opacity: .32;
     background: linear-gradient(135deg, transparent 0 45%, #fff 45% 55%, transparent 55% 70%, #fff 70% 80%, transparent 80%); }
+  /* the move dots and the resize corner show a little more under the pointer, and glow while the tips bubble is open */
+  body:hover .grip-r { opacity: .6; }
+  body:hover .grip i { opacity: .85; }
+  body.tips .grip i { opacity: 1; background: var(--accent); animation: tipglow 1.2s ease-in-out infinite; }
+  body.tips .grip-r { opacity: 1; animation: tipfade 1.2s ease-in-out infinite;   /* same size: it sits right by the break pills */
+    background: linear-gradient(135deg, transparent 0 45%, var(--accent) 45% 55%, transparent 55% 70%, var(--accent) 70% 80%, transparent 80%); }
+  @keyframes tipglow { 50% { transform: scale(1.4); } }
+  @keyframes tipfade { 50% { opacity: .45; } }
   /* small sizes (below 80%) get a shorter window, 235 CSS px instead of 276: drop the label and the length row so the rest
      stays readable (the menu bar has Session Length) */
   @media (max-height: 255px) { .label, .foot, .keep { display: none !important; } }
@@ -161,7 +169,7 @@
   @media (prefers-reduced-motion: reduce) {
     .season, #spark { display: none; }
     .card::before, .card::after, .glow, .cloud, .stars i { animation-play-state: paused; }
-    .pop, .mon.swap, .flames svg.new { animation: none; }
+    .pop, .mon.swap, .flames svg.new, body.tips .grip i, body.tips .grip-r { animation: none; }
   }
 </style>
 </head>

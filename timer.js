@@ -189,8 +189,13 @@ function flushSeg(end = Date.now()) {
   native("log:" + JSON.stringify({ day: dayKey(g.start), start: new Date(g.start).toISOString(), end: new Date(end).toISOString(), kind: g.kind, min: Math.round(g.ms / 600) / 100, session_length: S.focusMin }));
   save();   // right away, so a crash can't bring back a stretch that is already in the log
 }
-// A stretch left open by a crash or a force quit is logged as it was, ending where its counting stopped.
-if (S.seg) flushSeg(S.seg.start + S.seg.ms / SPEED);
+// A stretch left open by a crash or a force quit is logged as it was, ending where its counting stopped. A damaged one is
+// dropped, so it can't stop the page from loading.
+if (S.seg) {
+  try { if (Number.isFinite(S.seg.start) && Number.isFinite(S.seg.ms)) flushSeg(S.seg.start + S.seg.ms / SPEED); }
+  catch (e) { native("error:leftover stretch: " + e.message); }
+  S.seg = null; save();
+}
 
 // ---------- phases ----------
 let sparkleSoon = false, popFlame = false;
@@ -316,8 +321,9 @@ function drawHist() {
 }
 let lastStatus = "", wasFlash = false;
 function tick() {
-  const now = Date.now(), dt = now - lastTick; lastTick = now;
+  const now = Date.now(), dt = now - lastTick, before = lastTick; lastTick = now;
   if (counting() && dt > 0 && dt < 5 * 60000) credit(dt * SPEED);   // a gap over 5 min means the Mac was asleep: not counted (waking also resets the clock)
+  else if (dt >= 5 * 60000) flushSeg(before);   // and the open stretch ended when counting stopped, so the log never spans the sleep
   if (S.phase === "over") { $("time").textContent = fmtUp(S.overMs); $("arc").style.strokeDashoffset = 0; }
   else {
     const left = remaining();
@@ -431,7 +437,7 @@ window.cmd = c => {
     case "flush": flushSeg(); save(); break;
     case "newfocus": startPhase("focus"); break;
     case "break": startPhase("break"); break;
-    case "wake": lastTick = Date.now(); break;
+    case "wake": flushSeg(lastTick); lastTick = Date.now(); break;   // the stretch ended when the Mac went to sleep
     case "hist": $("today").click(); break;
     case "done": today().done += 1; popFlame = true; paint(); break;
     case "set": chooseSet(v); break;
@@ -439,6 +445,7 @@ window.cmd = c => {
     case "calm": S.calm = !S.calm; save(); paint(); break;
     case "hidden": vis.hidden = v === "1"; still(); break;
     case "asleep": vis.asleep = v === "1"; still(); break;
+    case "tips": document.body.classList.toggle("tips", v === "1"); break;
     case "focus": if (Number(v) > 0) setFocus(Number(v)); break;
     case "breakmin": if (v === "5" || v === "10") { S.breakMin = Number(v); save(); paint(); } break;
     case "mon": pinned = MON[v] ? v : null; paint(true); break;            // test helpers from here down
