@@ -1,0 +1,11 @@
+# Downloaded on each Mac by setup.sh (Pokemon Showdown sprites, personal use only). Never commit.
+sprites/
+sprites-custom/
+# Personal: study logs, this Mac's settings, private additions and notes
+study-log.jsonl
+*.jsonl
+local.conf
+custom.js
+*.local.md
+.claude/
+.DS_Store
