@@ -82,14 +82,14 @@ const MON = {
   Pyukumuku:  { src: "pyukumuku", accent: "#f2c75a", accent2: "#fff5d6", ink: "#2a2002", lines: ["beach chill", "toss it later"] },
   Bidoof:     { src: "bidoof", accent: "#e8bd5c", accent2: "#fff4d9", ink: "#2a1d02", lines: ["simple break", "chew on nothing"] },
 };
-// Who can appear in each part. A favourite shows up FAV_CHANCE of the time; the others share the rest.
+// Who can appear in each part. A favourite shows up FAV_CHANCE of the time; the others take turns (see pick).
 const POOLS = {
   start: { fav: "Magmortar", others: ["Infernape", "Blaziken", "Arcanine", "Typhlosion", "Cinderace", "Charizard", "Delphox", "Incineroar", "Emboar", "Skeledirge", "Ninetales", "Houndoom", "Volcarona", "Ceruledge", "Chandelure", "Rapidash", "Talonflame"] },
   mid:   { others: ["Goodra", "Ambipom", "Sylveon", "Togekiss", "Dedenne", "Pikachu", "Eevee", "Mimikyu", "Altaria", "Azumarill", "Clefable", "Mew", "Pachirisu", "Lapras", "Psyduck", "Alcremie"] },
   end:   { others: ["Mega Dragonite", "Mega Charizard X", "Mega Rayquaza", "Mega Lucario", "Mega Gengar", "G-Max Charizard", "G-Max Gengar", "G-Max Snorlax", "G-Max Pikachu", "G-Max Lapras", "G-Max Eevee", "G-Max Centiskorch", "G-Max Duraludon", "G-Max Alcremie", "G-Max Corviknight", "G-Max Machamp"] },
   rest:  { fav: "Rampardos", others: ["Snorlax", "Komala", "Slowpoke", "Munchlax", "Jigglypuff", "Musharna", "Wooper", "Quagsire", "Slowbro", "Spheal", "Drifloon", "Teddiursa", "Chansey", "Swablu", "Wobbuffet", "Pyukumuku", "Bidoof"] },
 };
-const FAV_CHANCE = 0.3;
+const FAV_CHANCE = 0.1;
 
 // Sets: who shows up right now (menu bar > Pokemon). Favourites are always in. "weekly" walks through every pool in a
 // shuffled order, WEEKLY_SIZE at a time, so each week brings a new cast and everyone comes back every few weeks.
@@ -149,20 +149,40 @@ function active(p, setName = S.set) {   // a pool as the chosen set sees it; a s
   } else if (Array.isArray(set)) { const f = all.filter(n => set.includes(n)); if (f.length >= 3) others = f; }
   return { fav: pool.fav && MON[pool.fav] ? pool.fav : null, others };
 }
+// Each part keeps a bag of who hasn't come up yet (saved, so it lasts across restarts and days): picks are random from
+// the bag, so everyone comes up once before anyone comes up twice. S.last holds the previous session's picks, which
+// never come up again right away, the favourite included.
 function pick(p, avoid = []) {
-  const pool = active(p);
-  if (pool.fav && !avoid.includes(pool.fav) && Math.random() < FAV_CHANCE) return pool.fav;
-  let c = pool.others.filter(n => !avoid.includes(n));
-  if (!c.length) c = pool.others.length ? pool.others : [pool.fav || "Magmortar"];
-  return c[Math.floor(Math.random() * c.length)];
+  const pool = active(p), last = (S.last || {})[p] || [], bags = S.bags = S.bags || {};
+  if (pool.fav && !avoid.includes(pool.fav) && !last.includes(pool.fav) && Math.random() < FAV_CHANCE) return pool.fav;
+  let c = (bags[p] || []).filter(n => pool.others.includes(n) && !avoid.includes(n));
+  if (!c.length) {   // a new round: everyone, minus who was just on screen
+    bags[p] = pool.others.filter(n => !last.includes(n) && !avoid.includes(n));
+    c = bags[p].slice();
+    if (!c.length) c = pool.others.filter(n => !avoid.includes(n));
+    if (!c.length) c = pool.others.length ? pool.others : [pool.fav || "Magmortar"];
+  }
+  const n = c[Math.floor(Math.random() * c.length)];
+  bags[p] = (bags[p] || []).filter(x => x !== n);
+  return n;
 }
+function putBack(p, n) { const b = (S.bags || {})[p]; if (b && n && !b.includes(n)) b.push(n); }   // picked but never shown
 function finale(before) {   // the end slice, sometimes the G-Max form of someone who showed up earlier in the session
-  const match = before.map(n => "G-Max " + n).filter(n => MON[n]);
-  if (match.length && Math.random() < MATCH_CHANCE) return match[Math.floor(Math.random() * match.length)];
+  const last = (S.last || {}).end || [], match = before.map(n => "G-Max " + n).filter(n => MON[n] && !last.includes(n));
+  if (match.length && Math.random() < MATCH_CHANCE) {
+    const m = match[Math.floor(Math.random() * match.length)];
+    if (S.bags && S.bags.end) S.bags.end = S.bags.end.filter(x => x !== m);
+    return m;
+  }
   return pick("end");
 }
 // A focus session has five equal slices: start, three middle, end (the finale).
-function newLineup() { const start = pick("start"), mid = []; for (let i = 0; i < 3; i++) mid.push(pick("mid", mid)); return [start, ...mid, finale([start, ...mid])]; }
+function newLineup() {
+  const old = S.lineup || [];
+  S.last = Object.assign(S.last || {}, { start: old.slice(0, 1), mid: old.slice(1, 4), end: old.slice(4, 5) });
+  const start = pick("start"), mid = []; for (let i = 0; i < 3; i++) mid.push(pick("mid", mid));
+  return [start, ...mid, finale([start, ...mid])];
+}
 let setsMemo = { key: "", list: [] };
 function setsInfo() {   // [name, how many Pokemon] for the menu
   const key = S.seed + ":" + weekIndex(Date.now()) + ":" + Object.keys(SETS).join("|");
@@ -203,7 +223,7 @@ function startPhase(phase) {
   flushSeg();
   S.phase = phase; S.running = true; S.left = null; S.lineSeed = Math.floor(Math.random() * 1000);
   if (phase === "focus") S.lineup = newLineup();
-  if (phase === "break") { S.restMon = pick("rest"); sparkleSoon = true; }
+  if (phase === "break") { S.last = Object.assign(S.last || {}, { rest: [S.restMon] }); S.restMon = pick("rest"); sparkleSoon = true; }
   if (phase === "over") { S.overMs = 0; S.endAt = null; } else S.endAt = Date.now() + lenMs();
   save(); paint(true);
 }
@@ -215,8 +235,8 @@ function who() { if (pinned) return pinned; return S.phase === "break" ? S.restM
 function repickUnseen() {   // after a set change: the slices still to come follow the new set right away
   if (S.phase === "focus") {
     const now = slice();
-    for (let i = Math.max(1, now + 1); i < 4; i++) S.lineup[i] = pick("mid", S.lineup.slice(1, 4).filter((n, j) => j + 1 !== i));
-    if (now < 4) S.lineup[4] = finale(S.lineup.slice(0, 4));
+    for (let i = Math.max(1, now + 1); i < 4; i++) { putBack("mid", S.lineup[i]); S.lineup[i] = pick("mid", S.lineup.slice(1, 4).filter((n, j) => j + 1 !== i)); }
+    if (now < 4) { putBack("end", S.lineup[4]); S.lineup[4] = finale(S.lineup.slice(0, 4)); }
   }
   save();
 }
