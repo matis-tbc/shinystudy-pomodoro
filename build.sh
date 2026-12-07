@@ -67,7 +67,7 @@ mkdir -p "$APP/Contents/MacOS" "$RES"
 BIN="$APP/Contents/MacOS/StudyTimer"   # compiled next to the old one first: a failed compile leaves the app as it was
 trap 'rm -f "$BIN.new"' EXIT
 clang -fobjc-arc -O2 -mmacosx-version-min=13.0 -o "$BIN.new" main.m \
-  -framework Cocoa -framework WebKit -framework ServiceManagement
+  -framework Cocoa -framework WebKit -framework ServiceManagement -framework IOKit -framework Carbon
 cp index.html timer.js "$RES/"
 rm -f "$RES/custom.js"; [[ -f custom.js ]] && cp custom.js "$RES/"
 rm -rf "$RES/sprites" "$RES/sprites-custom"

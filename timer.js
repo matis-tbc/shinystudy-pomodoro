@@ -117,7 +117,7 @@ const MATCH_CHANCE = 0.35;   // if Charizard, Pikachu, Eevee, Lapras or Alcremie
 // ---------- state ----------
 const saved = JSON.parse(localStorage.getItem(KEY) || "null");
 const S = Object.assign({ phase: "focus", focusMin: 60, breakMin: 10, endAt: null, left: null, running: true, done: 0, days: {}, overMs: 0,
-  set: DEFAULT_SET, calm: false }, saved || {});
+  set: DEFAULT_SET, calm: false, awayMin: 15 }, saved || {});
 if (!S.days) S.days = {};
 if (!SETS[S.set]) S.set = DEFAULT_SET;
 if (!S.seed) S.seed = Math.random().toString(36).slice(2, 10);   // this install's own shuffle order for Weekly Mix
@@ -220,6 +220,7 @@ if (S.seg) {
 // ---------- phases ----------
 let sparkleSoon = false, popFlame = false;
 function startPhase(phase) {
+  release(); S.away = null; S.ask = null;
   flushSeg();
   S.phase = phase; S.running = true; S.left = null; S.lineSeed = Math.floor(Math.random() * 1000);
   if (phase === "focus") S.lineup = newLineup();
@@ -305,6 +306,7 @@ const FL = '<svg viewBox="0 0 10 13"><path d="M5 0 C9 4 10 8 8 11 C7 12.5 3 12.5
 function paint(pop) {
   const ph = S.phase, name = who(), t = MON[name] || MON.Magmortar, B = document.body.classList;
   B.toggle("break", ph === "break"); B.toggle("paused", !S.running); B.toggle("calm", !!S.calm);
+  B.toggle("ask", askOpen()); if (askOpen()) { $("ask").textContent = "still studying? count " + short(S.ask.wall * SPEED); $("ask").title = "You were away " + dur(S.ask.wall * SPEED) + ". Click to count it as focus."; }
   scenery();
   if (shown !== name) {
     theme(t); const img = $("mon"); delete img.dataset.fell; img.src = spriteURL(t);
@@ -312,12 +314,12 @@ function paint(pop) {
     if (shown !== null && (sparkleSoon || (ph === "focus" && slice() === 4 && !pinned))) sparkle();   // the finale arrives, or a break starts
     sparkleSoon = false; shown = name;
   }
-  $("phaseName").textContent = ph === "break" ? "BREAK" : ph === "over" ? "EXTRA" : "FOCUS";
+  $("phaseName").textContent = S.away ? "AWAY" : ph === "break" ? "BREAK" : ph === "over" ? "EXTRA" : "FOCUS";
   $("playIcon").innerHTML = S.running ? PAUSE : PLAY;
   $("fmins").textContent = S.focusMin + "m";
   $("b5").classList.toggle("on", S.breakMin === 5); $("b10").classList.toggle("on", S.breakMin === 10);
-  $("label").textContent = flash && Date.now() < flash.until ? flash.text : !S.running ? "Paused" : ph === "over" ? name + ": extra focus" : name + ": " + lineFor(name, t);
-  $("keep").title = "Still working: switch to overtime, it counts as focus";
+  $("label").textContent = flash && Date.now() < flash.until ? flash.text : !S.running ? (S.away ? "Paused while you were away" : "Paused") : ph === "over" ? name + ": extra focus" : name + ": " + lineFor(name, t);
+  $("keep").title = "Keep going: extra focus counts like focus";
   const d = today().done;
   $("flames").innerHTML = d <= 5 ? FL.repeat(d) : FL + "<b>" + d + "</b>";   // up to 5 flames, then one flame and the count
   if (popFlame && d > 0) { const f = $("flames").querySelectorAll("svg"); f[d <= 5 ? f.length - 1 : 0].classList.add("new"); }
@@ -339,10 +341,51 @@ function drawHist() {
   html += '<div class="hint">' + (keys.some(k => (S.days[k] || {}).estimate) ? "* estimate. " : "") + "Click anywhere to close</div>";
   $("hist").innerHTML = html;
 }
-let lastStatus = "", wasFlash = false;
+// ---------- away detection ----------
+// With it on (S.awayMin > 0), focus time stops counting once the Mac has had no keyboard, mouse or trackpad input for
+// S.awayMin minutes (the app reports the idle time every 5 s; a video keeping the display awake counts as being there).
+// After AWAY_GRACE seconds without input, time is held back: it counts if you're back before S.awayMin. Past it, the
+// timer pauses where you left. Touching the Mac resumes it, and the time away can still be counted with one click,
+// (say you were reading on paper): the offer floats on the widget for ASK_FOR and stays in the menu until the phase ends.
+const AWAY_GRACE = 60, ASK_FOR = 10 * 60000, ASK_MAX = 2 * 3600e3;
+let idleSec = null, held = 0, heldWall = 0;
+function release() { if (held) credit(held); held = heldWall = 0; }
+function goAway() {
+  const wall = heldWall; held = heldWall = 0;
+  flushSeg(Date.now() - wall);   // the stretch ended when you left
+  if (S.phase !== "over") S.left = Math.min(lenMs(), remaining() + wall);   // the countdown goes back to that moment
+  S.running = false; S.away = { since: Date.now() - wall, kind: S.phase === "over" ? "overtime" : "focus" };
+  save(); paint();
+}
+function comeBack() {
+  const a = S.away; S.away = null; if (!a) return;
+  if (S.phase !== "over") { S.endAt = Date.now() + (S.left == null ? lenMs() : S.left); S.left = null; }
+  S.running = true;
+  const wall = Date.now() - a.since;
+  S.ask = wall >= 60000 && wall <= ASK_MAX ? { since: a.since, wall, kind: a.kind, until: Date.now() + ASK_FOR } : null;
+  save(); paint();
+}
+const askOpen = () => !!S.ask && Date.now() < S.ask.until;
+function countAway() {   // logged as its own stretch, like any other focus
+  const a = S.ask; S.ask = null; if (!a) return;
+  const ms = a.wall * SPEED, k = dayKey(a.since);
+  S.days[k] = S.days[k] || { ms: 0, done: 0 }; S.days[k].ms += ms;
+  native("log:" + JSON.stringify({ day: k, start: new Date(a.since).toISOString(), end: new Date(a.since + a.wall).toISOString(), kind: a.kind, min: Math.round(ms / 600) / 100, session_length: S.focusMin }));
+  // it was focus, so the session moves on by that much (ending now at the latest, with the usual chime)
+  if (S.phase === "over") S.overMs += ms;
+  else if (S.phase === "focus") { if (S.running) S.endAt = Math.max(Date.now(), S.endAt - a.wall); else S.left = Math.max(1000, S.left - a.wall); }
+  flash = { text: "Counted " + short(ms) + " as focus", until: Date.now() + 3000 };
+  save(); paint();
+}
+function setAway(min) { S.awayMin = Math.max(0, Math.min(120, Math.round(min))); if (!S.awayMin) { release(); if (S.away) comeBack(); } save(); paint(); }
+
+let lastStatus = "", wasFlash = false, askShown = false;
 function tick() {
   const now = Date.now(), dt = now - lastTick, before = lastTick; lastTick = now;
-  if (counting() && dt > 0 && dt < 5 * 60000) credit(dt * SPEED);   // a gap over 5 min means the Mac was asleep: not counted (waking also resets the clock)
+  if (counting() && dt > 0 && dt < 5 * 60000) {   // a gap over 5 min means the Mac was asleep: not counted (waking also resets the clock)
+    if (S.awayMin > 0 && idleSec !== null && idleSec >= AWAY_GRACE) { held += dt * SPEED; heldWall += dt; if (idleSec >= S.awayMin * 60) goAway(); }
+    else { release(); credit(dt * SPEED); }
+  }
   else if (dt >= 5 * 60000) flushSeg(before);   // and the open stretch ended when counting stopped, so the log never spans the sleep
   if (S.phase === "over") { $("time").textContent = fmtUp(S.overMs); $("arc").style.strokeDashoffset = 0; }
   else {
@@ -356,11 +399,13 @@ function tick() {
       else { native("chime-break-done"); startPhase("focus"); }
     } else if (who() !== shown) paint();
   }
+  if (askOpen() !== askShown) { askShown = askOpen(); paint(); }   // the offer leaves the widget (the menu keeps it)
   document.body.classList.toggle("lastmin", S.phase === "focus" && S.running && remaining() * SPEED < 60000);   // the ring brightens a step
   const flashing = !!flash && now < flash.until; if (wasFlash && !flashing) paint(); wasFlash = flashing;
   $("today").textContent = short(today().ms);
   const st = JSON.stringify({ phase: S.phase, running: S.running, time: $("time").textContent, today: dur(today().ms), done: today().done,
-    set: S.set, weekly: SETS[S.set] === "weekly", calm: !!S.calm, sets: setsInfo(), focusMin: S.focusMin, breakMin: S.breakMin });
+    set: S.set, weekly: SETS[S.set] === "weekly", calm: !!S.calm, sets: setsInfo(), focusMin: S.focusMin, breakMin: S.breakMin,
+    awayMin: S.awayMin, awaySince: S.away ? S.away.since : 0, askMin: S.ask ? Math.max(1, Math.floor(S.ask.wall * SPEED / 60000)) : 0 });
   if (st !== lastStatus) { lastStatus = st; native("status:" + st); }
 }
 
@@ -426,7 +471,8 @@ async function selfTest() {
 
 // ---------- controls ----------
 function togglePlay() {
-  if (S.running) { if (S.phase !== "over") S.left = remaining(); S.running = false; flushSeg(); }
+  if (S.away) { comeBack(); return; }
+  if (S.running) { release(); if (S.phase !== "over") S.left = remaining(); S.running = false; flushSeg(); }
   else { if (S.phase !== "over") { S.endAt = Date.now() + S.left; S.left = null; } S.running = true; }
   save(); paint();
 }
@@ -440,6 +486,7 @@ $("play").onclick = togglePlay;
 $("skip").onclick = skip;
 $("reset").onclick = () => startPhase(S.phase === "over" ? "break" : S.phase);
 $("keep").onclick = () => startPhase("over");
+$("ask").onclick = countAway;
 $("fminus").onclick = () => setFocus(S.focusMin - 5);
 $("fplus").onclick = () => setFocus(S.focusMin + 5);
 $("b5").onclick = () => { S.breakMin = 5; save(); paint(); };
@@ -454,9 +501,12 @@ window.cmd = c => {
     case "play": togglePlay(); break;
     case "skip": skip(); break;
     case "keep": startPhase("over"); break;
-    case "flush": flushSeg(); save(); break;
+    case "flush": release(); flushSeg(); save(); break;
     case "newfocus": startPhase("focus"); break;
     case "break": startPhase("break"); break;
+    case "idle": idleSec = Number(v); if (S.away && idleSec < AWAY_GRACE) comeBack(); break;
+    case "away": setAway(Number(v)); break;
+    case "countaway": countAway(); break;
     case "wake": flushSeg(lastTick); lastTick = Date.now(); break;   // the stretch ended when the Mac went to sleep
     case "hist": $("today").click(); break;
     case "done": today().done += 1; popFlame = true; paint(); break;

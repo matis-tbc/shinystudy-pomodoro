@@ -77,6 +77,7 @@
   .x { flex-shrink: 0; width: 17px; height: 17px; border-radius: 50%; border: none; background: rgba(255,255,255,.12); color: #fff;
     font-size: 9px; line-height: 17px; cursor: pointer; opacity: .6; }
   .x:hover { opacity: 1; background: rgba(255,255,255,.25); }
+  .x { position: relative; } .x::before { content: ""; position: absolute; inset: -5px; border-radius: 50%; }   /* an easier target */
   .stage { position: relative; width: 124px; height: 124px; margin: 0 auto; }
   .ring { position: absolute; inset: 0; transform: rotate(-90deg); }
   .ring circle { fill: none; stroke-width: 6; stroke-linecap: round; }
@@ -115,11 +116,14 @@
   .today { white-space: nowrap; font-size: 8.5px; font-weight: 800; letter-spacing: .3px; background: none; border: none; color: inherit; cursor: pointer;
     padding: 1px 4px; border-radius: 6px; font-family: inherit; font-variant-numeric: tabular-nums; }
   .today:hover { background: rgba(255,255,255,.16); }
-  .keep { display: none; margin: 8px auto 0; height: 18px; padding: 0 8px; border-radius: 8px; border: none; cursor: pointer;
-    background: var(--accent); color: var(--ink); font-size: 9px; font-weight: 800; font-family: inherit; }
-  .keep:hover { filter: brightness(1.15); }
+  /* offers float over the bottom of the Pokemon, so every size shows them: keep going (breaks), count the time away */
+  .cap { display: none; position: absolute; left: 50%; bottom: 3px; transform: translateX(-50%); z-index: 3; white-space: nowrap;
+    height: 18px; padding: 0 9px; border-radius: 9px; border: none; cursor: pointer; background: var(--accent); color: var(--ink);
+    font-size: 9px; font-weight: 800; font-family: inherit; box-shadow: 0 2px 8px rgba(10,0,20,.35); }
+  .cap:hover { filter: brightness(1.15); }
   body.break .keep { display: block; }
-  body.break .foot { display: none; }
+  body.ask .askpill { display: block; }
+  body.ask .keep { display: none; }
   .hist { position: absolute !important; inset: 24px 6px 6px; z-index: 5 !important; border-radius: 14px; padding: 8px 10px; display: none;
     background: rgba(18,10,30,.92); color: #fff; font-size: 10px; font-weight: 700; }
   body.showhist .hist { display: block; }
@@ -157,7 +161,8 @@
   @keyframes tipfade { 50% { opacity: .45; } }
   /* small sizes (below 80%) get a shorter window, 235 CSS px instead of 276: drop the label and the length row so the rest
      stays readable (the menu bar has Session Length) */
-  @media (max-height: 255px) { .label, .foot, .keep { display: none !important; } }
+  @media (max-height: 255px) { .label, .foot { display: none !important; }
+    .btn { height: 30px; width: 36px; border-radius: 15px; } .btn.main { width: 48px; } .btn svg { width: 12px; height: 12px; } }
   /* the break scene's motion waits for the break */
   body:not(.break) .stars i, body:not(.break) .season i, body:not(.break) .cloud { animation-play-state: paused; }
   /* hidden widget or sleeping displays: draw nothing at all (the timer keeps counting) */
@@ -198,6 +203,8 @@
     <div class="shadow"></div>
     <img class="mon" id="mon" src="sprites/magmortar.gif" alt="">
     <div id="spark"></div>
+    <button class="cap keep" id="keep">still working? keep going</button>
+    <button class="cap askpill" id="ask"></button>
   </div>
   <div class="time" id="time">60:00</div>
   <div class="label" id="label"></div>
@@ -214,7 +221,6 @@
     <span>break</span>
     <button class="pill" id="b5">5</button><button class="pill" id="b10">10</button>
   </div>
-  <button class="keep" id="keep">still working? keep going</button>
   <div class="grip-r"></div>
 </div>
 

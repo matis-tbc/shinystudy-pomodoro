@@ -5,6 +5,8 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 #import <ServiceManagement/ServiceManagement.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
+#import <Carbon/Carbon.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/file.h>
@@ -34,6 +36,19 @@ static BOOL HasMonitor(void) {
     return NO;
 }
 static NSString *ScaleKey(void) { return HasMonitor() ? @"scaleMonitor" : @"scaleLaptop"; }
+// Seconds since the last keyboard, mouse or trackpad input (no permission needed). 0 while some app keeps the display
+// awake, as a playing video or a call does: watching a lecture counts as being there.
+static BOOL VideoKeepsDisplayAwake(void) {
+    CFDictionaryRef a = NULL;
+    if (IOPMCopyAssertionsStatus(&a) != kIOReturnSuccess || !a) return NO;
+    NSDictionary *d = CFBridgingRelease(a);
+    return [d[@"PreventUserIdleDisplaySleep"] intValue] > 0 || [d[@"NoDisplaySleepAssertion"] intValue] > 0;
+}
+static int IdleSeconds(void) {
+    if (VideoKeepsDisplayAwake()) return 0;
+    double s = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType);
+    return s > 0 && s < 1e7 ? (int)s : 0;
+}
 static CGFloat SavedScale(void) {
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
     double s = [ud doubleForKey:ScaleKey()];
@@ -294,6 +309,12 @@ static int LoginCommand(NSString *what) {
     self.activity = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"study timer"];
     NSNotificationCenter *wc = NSWorkspace.sharedWorkspace.notificationCenter;
     [wc addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:nil usingBlock:^(NSNotification *note) { [weakSelf js:@"wake"]; }];
+    // Away detection: every 5 s the page hears how long the Mac has gone without input (it decides what that means).
+    // Test runs get idle= commands instead, so whoever is at this Mac can't change a test.
+    if (!self.testMode) {
+        NSTimer *idle = [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { [weakSelf js:[NSString stringWithFormat:@"idle=%d", IdleSeconds()]]; }];
+        idle.tolerance = 1;
+    }
     // Animations pause while the displays sleep (and while the widget is hidden, see setHidden:).
     [wc addObserverForName:NSWorkspaceScreensDidSleepNotification object:nil queue:nil usingBlock:^(NSNotification *note) { weakSelf.asleep = YES; [weakSelf js:@"asleep=1"]; }];
     [wc addObserverForName:NSWorkspaceScreensDidWakeNotification object:nil queue:nil usingBlock:^(NSNotification *note) { weakSelf.asleep = NO; [weakSelf js:@"asleep=0"]; }];
@@ -322,6 +343,19 @@ static int LoginCommand(NSString *what) {
     NSMenu *menu = [NSMenu new];
     menu.delegate = self;
     self.item.menu = menu;
+    // Control-Option-Command-H hides or shows the widget from any app (no permission needed). Not Command-H: this app is
+    // never in front, so that would hide whatever app is. Test runs leave it to the real timer.
+    if (!self.testMode) {
+        EventTypeSpec spec = { kEventClassKeyboard, kEventHotKeyPressed };
+        InstallApplicationEventHandler(&HotKeyPressed, 1, &spec, (__bridge void *)self, NULL);
+        EventHotKeyRef ref = NULL;
+        RegisterEventHotKey(kVK_ANSI_H, controlKey | optionKey | cmdKey, (EventHotKeyID){ 'STmr', 1 }, GetApplicationEventTarget(), 0, &ref);
+    }
+    // STUDY_TIMER_INVISIBLE=1 (test runs only): no widget and no menu bar item on screen, so a test never gets in the
+    // way of someone using the Mac. The page still runs as usual.
+    if (self.testMode && [NSProcessInfo.processInfo.environment[@"STUDY_TIMER_INVISIBLE"] isEqualToString:@"1"]) {
+        self.panel.alphaValue = 0; self.panel.ignoresMouseEvents = YES; self.item.visible = NO;
+    }
 
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidMoveNotification object:self.panel queue:nil
         usingBlock:^(NSNotification *note) { [weakSelf savePlace]; }];
@@ -346,6 +380,7 @@ static int LoginCommand(NSString *what) {
                 else if ([cmd hasPrefix:@"scale="]) [weakSelf applyScale:[[cmd substringFromIndex:6] doubleValue] save:NO];
                 else if ([cmd isEqualToString:@"tips"]) [weakSelf showTips];
                 else if ([cmd isEqualToString:@"closetips"]) [weakSelf.tips close];
+                else if ([cmd isEqualToString:@"idlecheck"]) { printf("IDLE %d video %d\n", IdleSeconds(), VideoKeepsDisplayAwake()); }
                 else if ([cmd isEqualToString:@"rightclick"]) {   // what a right-click on the widget would show
                     NSMenu *m = [[NSMenu alloc] initWithTitle:@""];
                     [m addItemWithTitle:@"Reload" action:nil keyEquivalent:@""];   // WebKit's own items get replaced
@@ -526,7 +561,7 @@ static int LoginCommand(NSString *what) {
         if (self.testMode) { printf("STATUS %s\n", [msg substringFromIndex:7].UTF8String); fflush(stdout); }
         NSString *phase = s[@"phase"];
         BOOL running = [s[@"running"] boolValue];
-        NSString *icon = !running ? @"pause.fill" : [phase isEqualToString:@"break"] ? @"moon.zzz.fill" : @"flame.fill";
+        NSString *icon = [s[@"awaySince"] doubleValue] > 0 ? @"figure.walk" : !running ? @"pause.fill" : [phase isEqualToString:@"break"] ? @"moon.zzz.fill" : @"flame.fill";
         [self setIcon:icon title:[@" " stringByAppendingString:s[@"time"] ?: @""]];
     }
 }
@@ -543,21 +578,32 @@ static int LoginCommand(NSString *what) {
     NSDictionary *s = self.status ?: @{};
     NSString *phase = s[@"phase"] ?: @"focus";
     BOOL running = [s[@"running"] boolValue];
-    NSString *name = [phase isEqualToString:@"break"] ? @"Break" : [phase isEqualToString:@"over"] ? @"Overtime" : @"Focus";
-    NSMenuItem *h = [m addItemWithTitle:[NSString stringWithFormat:@"%@ %@%@", name, s[@"time"] ?: @"", running ? @"" : @" (paused)"] action:nil keyEquivalent:@""];
-    h.enabled = NO;
-    NSMenuItem *t = [m addItemWithTitle:[NSString stringWithFormat:@"Today: %@ focused, %@ sessions", s[@"today"] ?: @"0m", s[@"done"] ?: @0] action:nil keyEquivalent:@""];
+    // status (the countdown itself is in the menu bar and on the widget)
+    NSInteger done = [s[@"done"] integerValue];
+    NSMenuItem *t = [m addItemWithTitle:[NSString stringWithFormat:@"Today: %@ Focused, %ld Session%@", s[@"today"] ?: @"0m", (long)done, done == 1 ? @"" : @"s"] action:nil keyEquivalent:@""];
     t.enabled = NO;
-    [m addItem:NSMenuItem.separatorItem];
-    [self add:m title:running ? @"Pause" : @"Resume" action:@selector(doPlay)];
-    [self add:m title:[phase isEqualToString:@"focus"] ? @"Skip to Break" : [phase isEqualToString:@"over"] ? @"Stop Overtime, Start Break" : @"Skip to Focus" action:@selector(doSkip)];
-    if ([phase isEqualToString:@"break"]) [self add:m title:@"Still Working: Keep Going" action:@selector(doKeep)];
+    double awaySince = [s[@"awaySince"] doubleValue];
+    if (awaySince > 0) {
+        NSMenuItem *a = [m addItemWithTitle:[@"Away Since " stringByAppendingString:[NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:awaySince / 1000]
+            dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle]] action:nil keyEquivalent:@""];
+        a.enabled = NO;
+    }
+    if (self.logError)
+        [self add:m title:self.linesLost ? @"Study Log Can't Be Saved (Disk Full?): Show Folder" : @"Study Log Can't Be Saved: Show Folder" action:@selector(doLogFolder)];
     [m addItem:NSMenuItem.separatorItem];
 
-    // Pokemon sets: which ones show up. Weekly Mix brings a new cast every Monday.
+    // actions
+    [self add:m title:running ? @"Pause" : @"Resume" action:@selector(doPlay)];
+    [self add:m title:[phase isEqualToString:@"focus"] ? @"Skip to Break" : [phase isEqualToString:@"over"] ? @"Start Break" : @"Skip to Focus" action:@selector(doSkip)];
+    if ([phase isEqualToString:@"break"]) [self add:m title:@"Keep Going" action:@selector(doKeep)];
+    NSInteger askMin = [s[@"askMin"] integerValue];
+    if (askMin > 0) [self add:m title:[NSString stringWithFormat:@"Count %ld Minute%@ Away as Focus", (long)askMin, askMin == 1 ? @"" : @"s"] action:@selector(doCountAway)];
+    [m addItem:NSMenuItem.separatorItem];
+
+    // settings
     NSArray *sets = [s[@"sets"] isKindOfClass:NSArray.class] ? s[@"sets"] : @[];
-    if (sets.count) {
-        NSMenuItem *pk = [m addItemWithTitle:@"Pokemon" action:nil keyEquivalent:@""];
+    if (sets.count) {   // which Pokemon show up; Weekly Mix brings a new cast every Monday
+        NSMenuItem *pk = [m addItemWithTitle:@"Pokemon Set" action:nil keyEquivalent:@""];
         NSMenu *sub = [NSMenu new];
         for (id entry in sets) {   // each entry is [name, how many Pokemon it has]
             if (![entry isKindOfClass:NSArray.class] || [entry count] < 2 || ![entry[0] isKindOfClass:NSString.class]) continue;
@@ -580,9 +626,6 @@ static int LoginCommand(NSString *what) {
         double v = [p[1] doubleValue];   // near a size, and on the same side of the compact layout
         i.state = fabs(self.scale - v) < 0.03 && (self.scale < COMPACT) == (v < COMPACT) ? NSControlStateValueOn : NSControlStateValueOff;
     }
-    [sizes addItem:NSMenuItem.separatorItem];
-    NSMenuItem *tip = [sizes addItemWithTitle:@"Or drag the widget's bottom-right corner" action:nil keyEquivalent:@""];
-    tip.enabled = NO;
     size.submenu = sizes;
     // Lengths live here too, because Mini hides the widget's focus-length row. A length set on the widget that isn't in
     // the list shows up in it, checked.
@@ -592,31 +635,45 @@ static int LoginCommand(NSString *what) {
     NSMutableArray *focusLens = [@[@25, @30, @45, @50, @60, @75, @90, @120] mutableCopy];
     if (focusMin > 0 && ![focusLens containsObject:@(focusMin)]) { [focusLens addObject:@(focusMin)]; [focusLens sortUsingSelector:@selector(compare:)]; }
     for (NSNumber *n in focusLens) {
-        NSMenuItem *i = [self add:lens title:[NSString stringWithFormat:@"Focus %@ min", n] action:@selector(doFocusLen:)];
+        NSMenuItem *i = [self add:lens title:[NSString stringWithFormat:@"Focus %@ Minutes", n] action:@selector(doFocusLen:)];
         i.representedObject = n;
         i.state = focusMin == n.integerValue ? NSControlStateValueOn : NSControlStateValueOff;
     }
     [lens addItem:NSMenuItem.separatorItem];
     for (NSNumber *n in @[@5, @10]) {
-        NSMenuItem *i = [self add:lens title:[NSString stringWithFormat:@"Break %@ min", n] action:@selector(doBreakLen:)];
+        NSMenuItem *i = [self add:lens title:[NSString stringWithFormat:@"Break %@ Minutes", n] action:@selector(doBreakLen:)];
         i.representedObject = n;
         i.state = breakMin == n.integerValue ? NSControlStateValueOn : NSControlStateValueOff;
     }
     len.submenu = lens;
+    // Pause When Away: how long the Mac goes without keyboard, mouse or trackpad input before focus stops counting.
+    NSMenuItem *aw = [m addItemWithTitle:@"Pause When Away" action:nil keyEquivalent:@""];
+    NSMenu *aws = [NSMenu new];
+    NSInteger awayMin = [s[@"awayMin"] isKindOfClass:NSNumber.class] ? [s[@"awayMin"] integerValue] : 15;
+    for (NSNumber *n in @[@0, @5, @10, @15, @20, @30]) {
+        NSMenuItem *i = [self add:aws title:n.integerValue ? [NSString stringWithFormat:@"After %@ Minutes", n] : @"Never" action:@selector(doAway:)];
+        i.representedObject = n;
+        i.state = awayMin == n.integerValue ? NSControlStateValueOn : NSControlStateValueOff;
+        if (!n.integerValue) [aws addItem:NSMenuItem.separatorItem];
+    }
+    aw.submenu = aws;
     NSMenuItem *calm = [self add:m title:@"Calm Scenery" action:@selector(doCalm)];
     calm.state = [s[@"calm"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
-    [self add:m title:self.hidden ? @"Show Widget" : @"Hide Widget" action:@selector(doToggle)];
     NSMenuItem *login = [self add:m title:@"Open at Login" action:@selector(doLogin)];
     login.state = SMAppService.mainAppService.status == SMAppServiceStatusEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-    if (self.logError) {
-        NSMenuItem *e = [m addItemWithTitle:self.linesLost ? @"Can't write the study log or keep its lines: check free space"
-                                                          : @"Can't write the study log: check its folder (lines are kept)" action:nil keyEquivalent:@""];
-        e.enabled = NO;
-    }
+    [m addItem:NSMenuItem.separatorItem];
+
+    // info
     [self add:m title:@"Show Tips" action:@selector(showTips)];
     [self add:m title:@"Open Study Log" action:@selector(doLog)];
     [m addItem:NSMenuItem.separatorItem];
-    [self add:m title:@"Quit Study Timer" action:@selector(doQuit)];
+
+    // window: the Hide and Quit pair that ends every app menu
+    NSMenuItem *hide = [self add:m title:self.hidden ? @"Show Widget" : @"Hide Widget" action:@selector(doToggle)];
+    hide.keyEquivalent = @"h";
+    hide.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand;
+    NSMenuItem *quit = [self add:m title:@"Quit Study Timer" action:@selector(doQuit)];
+    quit.keyEquivalent = @"q";
 }
 - (void)doPlay { [self js:@"play"]; }
 - (void)doSkip { [self js:@"skip"]; }
@@ -626,8 +683,20 @@ static int LoginCommand(NSString *what) {
 - (void)doCalm { [self js:@"calm"]; }
 - (void)doSize:(NSMenuItem *)i { self.resizing = NO; [self applyScale:[i.representedObject doubleValue] save:YES]; }
 - (void)doFocusLen:(NSMenuItem *)i { [self js:[NSString stringWithFormat:@"focus=%@", i.representedObject]]; }
+- (void)doAway:(NSMenuItem *)i { [self js:[NSString stringWithFormat:@"away=%@", i.representedObject]]; }
+- (void)doCountAway { [self js:@"countaway"]; }
 - (void)doBreakLen:(NSMenuItem *)i { [self js:[NSString stringWithFormat:@"breakmin=%@", i.representedObject]]; }
 - (void)doToggle { [self setHidden:!self.hidden]; }
+static OSStatus HotKeyPressed(EventHandlerCallRef next, EventRef e, void *me) {
+    AppDelegate *d = (__bridge AppDelegate *)me;
+    dispatch_async(dispatch_get_main_queue(), ^{ [d doToggle]; });
+    return noErr;
+}
+- (void)doLogFolder {   // the log's folder, or the nearest one that exists
+    NSString *dir = self.logPath.stringByDeletingLastPathComponent;
+    while (dir.length > 1 && ![NSFileManager.defaultManager fileExistsAtPath:dir]) dir = dir.stringByDeletingLastPathComponent;
+    [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:dir]];
+}
 - (void)doLog {
     if (![NSFileManager.defaultManager fileExistsAtPath:self.logPath]) [self appendLog:@"{\"note\":\"study log started\"}"];
     [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:self.logPath]]];
@@ -651,8 +720,8 @@ static int LoginCommand(NSString *what) {
     NSMutableArray *views = [NSMutableArray arrayWithObject:title];
     for (NSArray *tip in @[@[@"Move it:", @" drag the dots at its top left."],
                            @[@"Resize it:", @" drag its bottom-right corner, or pick a size under Size in the menu."],
-                           @[@"The menu:", @" right-click the widget, or click its countdown in the menu bar, for pause, skip, Pokemon sets and session length."],
-                           @[@"Hide or quit:", @" the x on the widget only hides it. Quit from the menu."]]) {
+                           @[@"The menu:", @" right-click the widget, or click its countdown in the menu bar, for pause, skip, Pokemon sets, session length and Pause When Away."],
+                           @[@"Hide or quit:", @" the x hides it, and Control-Option-Command-H shows it again (from any app). Quit is at the bottom of the menu."]]) {
         NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:tip[0]
             attributes:@{NSFontAttributeName: [NSFont boldSystemFontOfSize:12], NSForegroundColorAttributeName: NSColor.labelColor}];
         [a appendAttributedString:[[NSAttributedString alloc] initWithString:tip[1]

@@ -36,8 +36,8 @@ This repo is a small macOS app: an always-on-top Pomodoro widget with shiny Poke
 
 - Rebuild and restart: `./setup.sh` (no `--login` flag: Open at Login stays as it is), or `./build.sh` and then quit and reopen the app.
 - Self-test, which must end with `CHECK_DONE 0` and print no `ERROR` lines:
-  `STUDY_TIMER_SPEED=60 STUDY_TIMER_CHECK_EXIT=1 STUDY_TIMER_TEST_CMDS="1:reset,3:check,20:quit" "$(./build.sh --print-app)/Contents/MacOS/StudyTimer"`
-  Test runs keep their own saved state, size and position, so they never disturb the real widget.
+  `STUDY_TIMER_INVISIBLE=1 STUDY_TIMER_SPEED=60 STUDY_TIMER_CHECK_EXIT=1 STUDY_TIMER_TEST_CMDS="1:reset,3:check,20:quit" "$(./build.sh --print-app)/Contents/MacOS/StudyTimer"`
+  Test runs keep their own saved state, size and position, so they never disturb the real widget. Keep `STUDY_TIMER_INVISIBLE=1` on every test run: the person is usually using the Mac, and a test widget or menu bar item in their corner gets in the way. Leave it off only for a screenshot they asked for.
 - See a specific Pokemon: add `mon=NAME` to the test commands. Capture only the widget with `screencapture -l<WINDOW_ID>` (the run prints `WINDOW_ID`).
 - Text contrast:
   - small text needs 4.5:1 on its background

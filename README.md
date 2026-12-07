@@ -32,14 +32,15 @@ The script checks macOS and the Command Line Tools, downloads any missing sprite
 
 ## Using it
 
-- **Widget:** bottom right at first. Drag the dots at its top left to move it. Resize it from the menu bar (Size: Mini, Small, Medium, Large) or by dragging its bottom-right corner (60 to 140%). It starts at Mini on a laptop screen and at Medium with a monitor, remembers a size for each, and switches when you plug a monitor in or out. Below 80% (Mini) it hides the label and the focus-length row (Session Length in the menu bar sets them). It comes back where you left it (at the bottom right if that display is gone), and it is pulled back fully on screen when it opens, changes size or a display changes. The x only hides it; quit from the menu bar.
-- **Menu:** click the countdown in the menu bar (a flame, a moon on breaks, a pause icon when paused), or right-click the widget: a full menu bar can hide the countdown, and the right-click menu is the same. The first time it opens, a bubble beside the widget shows the basics (Show Tips in the menu brings it back). The menu has today's total, pause/resume, skip, keep going on a break, Pokemon sets, Size, Session Length, Calm Scenery, show/hide, Open at Login, Show Tips, Open Study Log and Quit.
-- **Rotation:** a focus session has five equal slices: a fire type to start (Magmortar 30% of the time), three from the fun mix, then a finale (a Mega or a Gigantamax form). Breaks bring a sleepy one (Rampardos 30%).
+- **Widget:** bottom right at first. Drag the dots at its top left to move it. Resize it from the menu bar (Size: Mini, Small, Medium, Large) or by dragging its bottom-right corner (60 to 140%). It starts at Mini on a laptop screen and at Medium with a monitor, remembers a size for each, and switches when you plug a monitor in or out. Below 80% (Mini) it hides the label and the focus-length row (Session Length in the menu bar sets them). It comes back where you left it (at the bottom right if that display is gone), and it is pulled back fully on screen when it opens, changes size or a display changes. The x hides it, and **Control-Option-Command-H** shows it again from any app (or hides it). Quit is at the bottom of the menu.
+- **Menu:** click the countdown in the menu bar (a flame, a moon on breaks, a pause icon when paused, a walking figure when you're away), or right-click the widget: a full menu bar can hide the countdown, and the right-click menu is the same. The first time it opens, a bubble beside the widget shows the basics (Show Tips in the menu brings it back). The menu has today's total, Pause/Resume, Skip, Keep Going on a break, then the settings (Pokemon Set, Size, Session Length, Pause When Away, Calm Scenery, Open at Login), Show Tips, Open Study Log, and at the bottom Hide Widget and Quit.
+- **Rotation:** a focus session has five equal slices: a fire type to start, three from the fun mix, then a finale (a Mega or a Gigantamax form). Breaks bring a sleepy one. Each part takes turns: everyone comes up once, in random order, before anyone comes up twice, and nobody shows up two sessions in a row. The favourites (Magmortar to start, Rampardos on breaks) get an extra 10% chance.
 - **Sets** (menu bar > Pokemon):
   - **Weekly Mix** (the default) brings a new cast every Monday and cycles through everyone over a few weeks; **Shuffle This Week** rerolls it.
   - **Everyone**, **Classic** (the original 22) and **New Arrivals** are fixed sets.
 - **Scenery:** break skies follow the time of day (morning, day, evening, night) and the season (snow, petals, fireflies, leaves). Focus stays calm on purpose. **Calm Scenery** in the menu, or macOS Reduce Motion, turns the extras off.
-- **Time tracking:** counts real focused time (focus plus "keep going" overtime) per study day, 4am to 4am. Click today's total for the last 7 days. Gaps over 5 minutes (the Mac slept) are not counted, and a session that ended while the Mac slept or the app was closed starts over instead of counting as done.
+- **Pause When Away** (menu, 15 minutes by default, or Never): if the Mac gets no keyboard, mouse or trackpad input for that long during focus, the timer pauses where you left and stops counting. A playing video or a call counts as being there. Touch the Mac and it carries on by itself; a "still studying? count 23m" button (and a menu item) adds the time if you were working on paper. Leave it, and the time away isn't counted.
+- **Time tracking:** counts real focused time (focus plus extra focus after Keep Going) per study day, 4am to 4am. Click today's total for the last 7 days. Gaps over 5 minutes (the Mac slept) are not counted, and a session that ended while the Mac slept or the app was closed starts over instead of counting as done.
 - **Study log:** one JSON line per stretch of focus (pieces of at most 15 minutes) in `~/Library/Application Support/StudyTimer/study-log.jsonl`. Menu bar > Open Study Log shows it. If it can't be written, the menu says so, and the lines wait in `~/Library/Application Support/StudyTimer` until they can go in.
 
 ## Customize
@@ -64,18 +65,19 @@ The script checks macOS and the Command Line Tools, downloads any missing sprite
 - **Source:** `index.html` (the look), `timer.js` (logic, Pokemon, themes, scenery, self-test), `main.m` (window, menu bar, log file, login item, resizing), `build.sh`, `setup.sh`. Objective-C, not Swift, so it builds with only the Command Line Tools.
 - **Rebuild and restart:** `./setup.sh` (or `./build.sh`, then quit from the menu and reopen).
 - **Command line:** `"$HOME/Applications/Study Timer.app/Contents/MacOS/StudyTimer" --config` shows the app, bundle id, log path and login state; `--login on|off|status` sets Open at Login.
-- **Fast test:** a minute lasts a second; test runs keep their own saved state (and start at 100% in the default spot) and log to `$TMPDIR/study-timer-test-log.jsonl`.
+- **Fast test:** a minute lasts a second; test runs keep their own saved state (and start at 100% in the default spot) and log to `$TMPDIR/study-timer-test-log.jsonl`. Add `STUDY_TIMER_INVISIBLE=1` to keep the widget and menu bar item off screen while you work.
   ```sh
   STUDY_TIMER_SPEED=60 STUDY_TIMER_TEST_CMDS="2:mon=Pikachu,6:break,7:scene=night,12:quit" \
     "$HOME/Applications/Study Timer.app/Contents/MacOS/StudyTimer"
   ```
   `STUDY_TIMER_TEST_CMDS` runs commands at those seconds:
   - controls: `play`, `skip`, `keep`, `newfocus`, `break`, `hist`, `done`, `flush`, `hide`, `show`, `quit`
-  - choices: `set=NAME`, `shuffle`, `calm`, `scale=0.7`, `focus=45`, `breakmin=5`
-  - test only: `mon=NAME` (pin a Pokemon), `scene=morning|day|evening|night`, `season=winter|spring|summer|fall`, `reset` (fresh test state), `check`, `tips` and `closetips` (the tips bubble)
+  - choices: `set=NAME`, `shuffle`, `calm`, `scale=0.7`, `focus=45`, `breakmin=5`, `away=15` (0 is Never)
+  - away: `idle=SECONDS` (pretend the Mac has had no input that long; test runs ignore the real idle time), `countaway`, `idlecheck` (prints the real idle time)
+  - test only: `mon=NAME` (pin a Pokemon), `scene=morning|day|evening|night`, `season=winter|spring|summer|fall`, `reset` (fresh test state), `check`, `tips` and `closetips` (the tips bubble), `rightclick` (prints the menu)
 
   The output prints `WINDOW_ID`, so `screencapture -l<WINDOW_ID> shot.png` captures only the widget.
-- **Self-test:** `STUDY_TIMER_SPEED=60 STUDY_TIMER_CHECK_EXIT=1 STUDY_TIMER_TEST_CMDS="1:reset,3:check,30:quit" "<app>/Contents/MacOS/StudyTimer"`. It checks sprites, names, sets, text contrast on every theme and sky, and labels that would get cut off. It prints `CHECK` lines and exits 0 only when nothing is wrong; a run that never finishes exits 1. Script errors print as `ERROR` lines.
+- **Self-test:** `STUDY_TIMER_INVISIBLE=1 STUDY_TIMER_SPEED=60 STUDY_TIMER_CHECK_EXIT=1 STUDY_TIMER_TEST_CMDS="1:reset,3:check,30:quit" "<app>/Contents/MacOS/StudyTimer"`. It checks sprites, names, sets, text contrast on every theme and sky, and labels that would get cut off. It prints `CHECK` lines and exits 0 only when nothing is wrong; a run that never finishes exits 1. Script errors print as `ERROR` lines.
 
 ## Contributing
 
